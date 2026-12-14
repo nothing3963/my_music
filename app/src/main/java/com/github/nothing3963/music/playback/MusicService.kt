@@ -1,0 +1,1224 @@
+package com.github.nothing3963.music.playback
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.session.MediaSession
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.github.nothing3963.music.App
+import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.db.entities.Song
+import com.github.nothing3963.music.db.entities.Event as DbEvent
+import com.github.nothing3963.music.models.SongItem
+import com.github.nothing3963.music.network.InnertubeClient
+import com.github.nothing3963.music.network.ALL_SOURCES
+import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
+import com.github.nothing3963.music.network.DEFAULT_CATEGORIES_ENABLED_SOURCES
+import com.github.nothing3963.music.network.DEFAULT_RANKINGS_ENABLED_SOURCES
+import com.github.nothing3963.music.network.SongSource
+import com.github.nothing3963.music.network.LYRICS_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.RECOMMENDATION_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.SourceConfig
+import com.github.nothing3963.music.network.effectiveQualities
+import com.github.nothing3963.music.network.formatSources
+import com.github.nothing3963.music.network.parseQualityMap
+import com.github.nothing3963.music.network.parseSourceOrder
+import com.github.nothing3963.music.network.parseSourceSet
+import com.github.nothing3963.music.network.qualityDegradationChain
+import com.github.nothing3963.music.utils.Prefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
+import timber.log.Timber
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Stream URL resolution shared by the playback service and downloads.
+ * YouTube: innertube player -> best audio format. Kuwo: DES mobi play-url.
+ */
+object StreamResolver {
+    @Volatile var http: OkHttpClient = buildHttp(null)
+        private set
+
+    /** Artwork URI of the currently playing item (drives the dynamic theme seed). */
+    val nowArtworkUri = MutableStateFlow<String?>(null)
+
+    /** Logical "play next" bookmark (mediaId to playlist index at selection time); queue order is unchanged. */
+    val pendingNext = MutableStateFlow<Pair<String, Int>?>(null)
+
+    /** Upper bound of one play-url attempt; a hung request fails fast so the next source can be tried. */
+    private const val PLAY_ATTEMPT_TIMEOUT_MS = 10_000L
+
+    /** Drawable resource for the media notification small icon (lock screen / island).
+     *  Notification small icons are rendered monochrome by the system, and all
+     *  launcher variants share the same note glyph, so a single silhouette
+     *  resource is used regardless of the selected color variant. */
+    @Volatile var notificationIconRes: Int = com.github.nothing3963.music.R.drawable.ic_stat_music
+
+    fun iconResForKey(key: String): Int = com.github.nothing3963.music.R.drawable.ic_stat_music
+
+    /** Unified semantic registry built by [SourceClients] (each client implements
+     *  SongSource and declares its capabilities). Rebuilt on proxy changes. */
+    @Volatile var sources: List<SongSource> = SourceClients.create(http)
+
+    fun sourceOf(source: com.github.nothing3963.music.models.Source): SongSource = sources.first { it.source == source }
+
+    /** Cross-source playback fallback configuration (enabled set + priority order),
+     *  pushed from persisted settings via AppViewModel.refreshSourceConfig(). */
+    @Volatile var candidatesEnabled: Set<com.github.nothing3963.music.models.Source> = ALL_SOURCES.toSet()
+
+    /** Sources for which explicit-flagged songs are hidden. */
+    @Volatile var explicitHiddenSources: Set<com.github.nothing3963.music.models.Source> = emptySet()
+
+    /** Kuwo play-url chain: allow the Bodian signed-audioUrl fallback (default on). */
+    @Volatile var kuwoUseBodian: Boolean = true
+
+    /** Normalized names of blacklisted artists (see Settings.ArtistBlacklist). */
+    @Volatile var blacklistKeys: Set<String> = emptySet()
+
+    /** Library DAO for local-first playback of merged rows; set at app startup. */
+    @Volatile var librarySongDao: com.github.nothing3963.music.db.SongDao? = null
+
+    /** App context for MediaStore existence checks; set at app startup. */
+    @Volatile var appContext: android.content.Context? = null
+
+    /** Whether a local file still exists (MediaStore id or file path); true when no context is available (no validation). */
+    fun localFileExists(mediaStoreId: String): Boolean {
+        if (mediaStoreId.isBlank()) return false
+        if (mediaStoreId.contains('/') || mediaStoreId.contains('\\')) return java.io.File(mediaStoreId).isFile
+        val resolver = appContext?.contentResolver ?: return true
+        return try {
+            val uri = android.net.Uri.withAppendedPath(
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaStoreId
+            )
+            resolver.query(uri, arrayOf(android.provider.MediaStore.Audio.Media._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun isBlacklisted(artistNames: Collection<String?>): Boolean {
+        if (blacklistKeys.isEmpty()) return false
+        return artistNames.any { name ->
+            !name.isNullOrBlank() && com.github.nothing3963.music.db.artistKey(name) in blacklistKeys
+        }
+    }
+
+    fun isBlacklisted(item: com.github.nothing3963.music.models.SongItem): Boolean {
+        if (blacklistKeys.isEmpty()) return false
+        val names = mutableListOf<String?>()
+        names += item.artists.map { it.name }
+        names += com.github.nothing3963.music.db.splitArtistNames(item.artistText)
+        return isBlacklisted(names)
+    }
+    @Volatile var candidateOrder: List<com.github.nothing3963.music.models.Source> = DEFAULT_CANDIDATE_ORDER
+
+    fun updateCandidateConfig(
+        enabled: Set<com.github.nothing3963.music.models.Source>,
+        order: List<com.github.nothing3963.music.models.Source>
+    ) {
+        candidatesEnabled = enabled
+        candidateOrder = order
+    }
+
+    /** Per-source effective listen/download qualities (defaults: global-derived). */
+    @Volatile var listenQualities: Map<com.github.nothing3963.music.models.Source, String> = effectiveQualities(emptyMap(), null)
+    @Volatile var downloadQualities: Map<com.github.nothing3963.music.models.Source, String> = effectiveQualities(emptyMap(), null)
+
+    /** Sources allowed to retry a failed play-url request at a lower quality. */
+    @Volatile var qualityRetryEnabled: Set<com.github.nothing3963.music.models.Source> = ALL_SOURCES.toSet()
+
+    @Volatile var globalEnabled: Set<com.github.nothing3963.music.models.Source> = ALL_SOURCES.toSet()
+
+    fun updateSourceConfig(config: SourceConfig) {
+        globalEnabled = config.globalEnabled
+        candidatesEnabled = config.candidatesEnabled
+        candidateOrder = config.candidateOrder
+        explicitHiddenSources = config.explicitHiddenSources
+        listenQualities = config.listenQualities
+        downloadQualities = config.downloadQualities
+        kuwoUseBodian = config.kuwoUseBodian
+        qualityRetryEnabled = config.qualityRetryEnabled
+    }
+
+    suspend fun buildSourceConfig(ctx: android.content.Context): SourceConfig {
+        val all = ALL_SOURCES.toSet()
+        // Master switch off => no effective sources anywhere (per-source config untouched).
+        val masterOn = Prefs.readAsync(ctx, Settings.SourcesMasterEnabled, true)
+        val global = if (masterOn) parseSourceSet(Prefs.readAsync(ctx, Settings.SourceGlobalEnabled, formatSources(all)), all) else emptySet()
+        return SourceConfig(
+            searchEnabled = parseSourceSet(Prefs.readAsync(ctx, Settings.SourceSearchEnabled, formatSources(all)), all) intersect global,
+            rankingsEnabled = parseSourceSet(
+                Prefs.readAsync(ctx, Settings.SourceRankingsEnabled, formatSources(DEFAULT_RANKINGS_ENABLED_SOURCES)),
+                DEFAULT_RANKINGS_ENABLED_SOURCES
+            ) intersect global,
+            categoriesEnabled = parseSourceSet(
+                Prefs.readAsync(ctx, Settings.SourceCategoriesEnabled, formatSources(DEFAULT_CATEGORIES_ENABLED_SOURCES)),
+                DEFAULT_CATEGORIES_ENABLED_SOURCES
+            ) intersect global,
+            candidatesEnabled = global, // master switch doubles as the candidate switch
+            candidateOrder = parseSourceOrder(Prefs.readAsync(ctx, Settings.SourceCandidateOrder, formatSources(DEFAULT_CANDIDATE_ORDER))),
+            globalEnabled = global,
+            lyricsEnabled = parseSourceSet(Prefs.readAsync(ctx, Settings.SourceLyricsEnabled, formatSources(LYRICS_CAPABLE_SOURCES)), LYRICS_CAPABLE_SOURCES) intersect global,
+            recommendationsEnabled = parseSourceSet(Prefs.readAsync(ctx, Settings.SourceRecommendationsEnabled, formatSources(RECOMMENDATION_CAPABLE_SOURCES)), RECOMMENDATION_CAPABLE_SOURCES) intersect global,
+            explicitHiddenSources = parseSourceSet(Prefs.readAsync(ctx, Settings.SourceHideExplicitEnabled, formatSources(emptySet())), emptySet()) intersect global,
+            listenQualities = effectiveQualities(
+                parseQualityMap(Prefs.readAsync(ctx, Settings.SourceListenQualities, "")),
+                Prefs.readAsync(ctx, Settings.AudioQuality, "HIGH")
+            ),
+            downloadQualities = effectiveQualities(
+                parseQualityMap(Prefs.readAsync(ctx, Settings.SourceDownloadQualities, "")),
+                Prefs.readAsync(ctx, Settings.DownloadAudioQuality, "HIGH")
+            ),
+            kuwoUseBodian = Prefs.readAsync(ctx, Settings.KuwoUseBodian, true),
+            qualityRetryEnabled = parseSourceSet(
+                Prefs.readAsync(ctx, Settings.SourceQualityRetryEnabled, formatSources(all)),
+                all
+            ) intersect global
+        )
+    }
+
+    suspend fun refreshConfigFromPrefs(ctx: android.content.Context) {
+        updateSourceConfig(buildSourceConfig(ctx))
+        blacklistKeys = try {
+            (ctx.applicationContext as App).database.artistDao().blacklistedNames()
+                .map { com.github.nothing3963.music.db.artistKey(it) }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        val iconKey = Prefs.readAsync(ctx, Settings.AppIcon, "DEFAULT")
+        notificationIconRes = iconResForKey(iconKey)
+        MusicService.instance?.refreshNotificationIcon()
+    }
+
+    @Volatile private var currentProxy: java.net.Proxy? = null
+
+    fun buildHttp(proxy: java.net.Proxy?): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .apply { if (proxy != null) proxy(proxy) }
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+            if (chain.request().header("User-Agent") == null) {
+                req.header("User-Agent", "Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/65.0.3325.181 Mobile Safari/537.36")
+            }
+            chain.proceed(req.build())
+        }.build()
+
+    /** Rebuild network clients with (or without) the user-configured proxy. */
+    fun applyProxy(proxy: java.net.Proxy?) {
+        synchronized(this) {
+            if (proxy === currentProxy) return
+            currentProxy = proxy
+            val newHttp = buildHttp(proxy)
+            val old = SourceClients.find<InnertubeClient>(sources)
+            sources = SourceClients.create(newHttp, previousInnertube = old)
+            http = newHttp
+            try { old.http.close() } catch (e: Exception) { }
+        }
+    }
+
+    suspend fun applyProxyFromPrefs(context: android.content.Context) {
+        try {
+            val enabled = Prefs.readAsync(context, Settings.ProxyEnabled, false)
+            val proxy = if (enabled) {
+                val typeStr = Prefs.readAsync(context, Settings.ProxyType, "HTTP")
+                val type = try { java.net.Proxy.Type.valueOf(typeStr.uppercase()) } catch (e: Exception) { java.net.Proxy.Type.HTTP }
+                val url = Prefs.readAsync(context, Settings.ProxyUrl, "")
+                val parts = url.split(":")
+                if (parts.size >= 2 && parts[0].isNotBlank()) {
+                    java.net.Proxy(type, java.net.InetSocketAddress.createUnresolved(parts[0].trim(), parts[1].trim().toInt()))
+                } else null
+            } else null
+            applyProxy(proxy)
+        } catch (e: Exception) {
+            timber.log.Timber.w(e, "applyProxyFromPrefs failed")
+        }
+    }
+
+    @Volatile private var visitorLoaded = false
+
+    fun init(app: App, visitorData: String?, cookie: String?, accountName: String?) {
+        val innertube = SourceClients.find<InnertubeClient>(sources)
+        innertube.visitorData = visitorData
+        innertube.cookie = cookie
+        innertube.accountName = accountName
+        visitorLoaded = !visitorData.isNullOrBlank()
+    }
+
+    suspend fun ensureVisitorData() {
+        if (visitorLoaded) return
+        val innertube = SourceClients.find<InnertubeClient>(sources)
+        val v = innertube.fetchVisitorData()
+        if (!v.isNullOrBlank()) {
+            innertube.visitorData = v
+            visitorLoaded = true
+        }
+    }
+
+    // Track loudness corrections (dB) keyed by full mediaId. Sources (probed):
+    // YouTube innertube player loudnessDb (correction to -14 LUFS), and
+    // ReplayGain tags on local files (see ReplayGainReader). Kuwo / Kugou /
+    // QQ / NetEase responses expose no loudness/gain fields, so those
+    // sources keep unity gain.
+    private val loudnessByMediaId = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
+    fun recordLoudness(mediaId: String, loudnessDb: Double?) {
+        if (loudnessDb == null || loudnessDb.isNaN() || loudnessDb.isInfinite()) return
+        if (loudnessByMediaId.size > 512) loudnessByMediaId.clear()
+        loudnessByMediaId[mediaId] = loudnessDb
+    }
+
+    /** Linear playback gain for audio normalization; 1.0 when no loudness is known. */
+    fun normalizationGainFor(mediaId: String?): Float {
+        val db = mediaId?.let { loudnessByMediaId[it] } ?: return 1f
+        return gainLinearForDb(db)
+    }
+
+    /** Recorded loudness correction in dB for [mediaId], or null when unknown. */
+    fun loudnessCorrectionDb(mediaId: String?): Double? = mediaId?.let { loudnessByMediaId[it] }
+
+    /** dB correction -> linear gain, clamped to [-12, +6] dB to limit clipping when boosting quiet tracks. */
+    internal fun gainLinearForDb(loudnessDb: Double): Float {
+        if (loudnessDb.isNaN() || loudnessDb.isInfinite()) return 1f
+        val clamped = loudnessDb.coerceIn(-12.0, 6.0)
+        return Math.pow(10.0, clamped / 20.0).toFloat()
+    }
+
+    suspend fun resolve(
+        mediaId: String,
+        title: String? = null,
+        artist: String? = null,
+        album: String? = null
+    ): String? = resolveInternal(mediaId, { listenQualities[it] }, title, artist, album, preferLocal = true)
+
+    /** Download-path resolution using per-source download qualities. */
+    suspend fun resolveForDownload(
+        mediaId: String,
+        title: String? = null,
+        artist: String? = null,
+        album: String? = null
+    ): String? = resolveInternal(mediaId, { downloadQualities[it] }, title, artist, album, preferLocal = false)
+
+    /**
+     * Resolves one source's stream and records the loudness correction it reports.
+     * When the request fails (no URL, exception or timeout) and the source has the
+     * quality-downgrade retry enabled, lower quality tiers are tried immediately.
+     */
+    private suspend fun resolveStreamFrom(
+        source: com.github.nothing3963.music.models.Source,
+        rawId: String,
+        mediaId: String,
+        quality: String?
+    ): String? {
+        val client = sourceOf(source)
+        val qualities = listOf(quality) +
+            if (source in qualityRetryEnabled) qualityDegradationChain(source, quality) else emptyList()
+        for (q in qualities) {
+            // A prefetched URL for this source/quality is reused while it is fresh.
+            StreamCache.get(source, rawId, q)?.let { return it }
+            val resolved = try {
+                withTimeoutOrNull(PLAY_ATTEMPT_TIMEOUT_MS) { client.resolveStream(rawId, q) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "resolveStream %s q=%s failed", source.name, q)
+                null
+            } ?: continue
+            recordLoudness(mediaId, resolved.loudnessDb)
+            StreamCache.put(source, rawId, q, resolved.url)
+            return resolved.url
+        }
+        return null
+    }
+
+    /** Local file URL of the merged library row for this song, when one exists. */
+    private suspend fun mergedLocalUrl(title: String?, artist: String?, album: String?): String? {
+        val dao = librarySongDao ?: return null
+        if (title.isNullOrBlank() || isBlacklisted(listOf(artist))) return null
+        val primary = com.github.nothing3963.music.db.splitArtistNames(artist).firstOrNull()
+        val existing = try {
+            com.github.nothing3963.music.db.resolveExistingSong(dao, title, primary, album, null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        } ?: return null
+        val localId = com.github.nothing3963.music.db.parseSourceIds(existing.sourceIds)["LOCAL"] ?: return null
+        if (!localFileExists(localId)) return null
+        if (localId.contains('/') || localId.contains('\\')) {
+            return android.net.Uri.fromFile(java.io.File(localId)).toString()
+        }
+        return "content://media/external/audio/media/$localId"
+    }
+
+    /** Network stream of the merged library row, used when the local file vanished. */
+    private suspend fun mergedNetworkUrl(
+        mediaId: String,
+        title: String?,
+        artist: String?,
+        album: String?,
+        qualityFor: (com.github.nothing3963.music.models.Source) -> String?
+    ): String? {
+        val dao = librarySongDao ?: return null
+        if (title.isNullOrBlank() || isBlacklisted(listOf(artist))) return null
+        val primary = com.github.nothing3963.music.db.splitArtistNames(artist).firstOrNull()
+        val existing = try {
+            com.github.nothing3963.music.db.resolveExistingSong(dao, title, primary, album, null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        } ?: return null
+        val ids = com.github.nothing3963.music.db.parseSourceIds(existing.sourceIds)
+        val order = (candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct()
+        for (src in order) {
+            if (src !in globalEnabled) continue
+            val rawId = ids[src.name]?.takeIf { it.isNotBlank() } ?: continue
+            resolveStreamFrom(src, rawId, mediaId, qualityFor(src))?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun resolveInternal(
+        mediaId: String,
+        qualityFor: (com.github.nothing3963.music.models.Source) -> String?,
+        title: String?,
+        artist: String?,
+        album: String?,
+        preferLocal: Boolean
+    ): String? {
+        val (source, id) = SongItem.fromMediaId(mediaId)
+        if (preferLocal && source != com.github.nothing3963.music.models.Source.LOCAL) {
+            mergedLocalUrl(title, artist, album)?.let { return it }
+        }
+        if (source == com.github.nothing3963.music.models.Source.LOCAL) {
+            localPlayUrl(id)?.let { return it }
+            return mergedNetworkUrl(mediaId, title, artist, album, qualityFor)
+                ?: fallbackByTitle(mediaId, title, artist, source, qualityFor)
+        }
+        val direct = if (source in globalEnabled) {
+            resolveStreamFrom(source, id, mediaId, qualityFor(source))
+        } else null
+        if (direct != null) return direct
+        // Reuse ids persisted in the library (source_song / Song.sourceIds) before
+        // searching by title: they are stable and cheap to resolve.
+        mergedNetworkUrl(mediaId, title, artist, album, qualityFor)?.let { return it }
+        return fallbackByTitle(mediaId, title, artist, source, qualityFor)
+    }
+
+    /** Playable URI for a local id (MediaStore id or file path), when the file still exists. */
+    private fun localPlayUrl(id: String): String? {
+        if (id.isBlank() || !localFileExists(id)) return null
+        return if (id.contains('/') || id.contains('\\')) {
+            android.net.Uri.fromFile(java.io.File(id)).toString()
+        } else {
+            "content://media/external/audio/media/$id"
+        }
+    }
+
+    /** Cross-source fallback by title/artist search, following the configured candidate
+     *  order from the top while skipping the song's own source (already tried). */
+    private suspend fun fallbackByTitle(
+        mediaId: String,
+        title: String?, artist: String?,
+        exclude: com.github.nothing3963.music.models.Source,
+        qualityFor: (com.github.nothing3963.music.models.Source) -> String?
+    ): String? {
+        val cleanTitle = title?.takeIf { it.isNotBlank() } ?: return null
+        val order = com.github.nothing3963.music.network.streamSourceOrder(
+            exclude, (candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct(), candidatesEnabled
+        )
+        for (src in order) {
+            try {
+                val s = sourceOf(src)
+                // The source matches its own search results; the resolver only picks the source order.
+                val song = s.searchBest(cleanTitle, artist) ?: continue
+                val u = resolveStreamFrom(src, song.id, mediaId, qualityFor(src)) ?: continue
+                com.github.nothing3963.music.network.NetLog.log("fallback ${src.name.lowercase()} q=$cleanTitle url=${u.take(60)}")
+                return u
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.github.nothing3963.music.network.NetLog.log("fallback ${src.name.lowercase()} EXC ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    fun resolveBlocking(mediaId: String, title: String? = null, artist: String? = null, album: String? = null): String? =
+        runBlocking(Dispatchers.IO) { resolve(mediaId, title, artist, album) }
+}
+
+object MediaItemFactory {
+    fun uriFor(mediaId: String, title: String? = null, artist: String? = null, album: String? = null): Uri {
+        val base = Uri.parse("mymusic://play/" + Uri.encode(mediaId))
+        val b = base.buildUpon()
+        if (!title.isNullOrBlank()) b.appendQueryParameter("t", title)
+        if (!artist.isNullOrBlank()) b.appendQueryParameter("a", artist)
+        if (!album.isNullOrBlank()) b.appendQueryParameter("al", album)
+        return b.build()
+    }
+
+    fun titleFromUri(uri: Uri): String? = uri.getQueryParameter("t")
+    fun artistFromUri(uri: Uri): String? = uri.getQueryParameter("a")
+    fun albumFromUri(uri: Uri): String? = uri.getQueryParameter("al")
+
+    fun mediaIdFromUri(uri: Uri): String =
+        uri.lastPathSegment?.let { Uri.decode(it) } ?: uri.toString()
+
+    fun fromSongItem(item: SongItem): MediaItem = fromMedia(
+        mediaId = item.mediaId(),
+        title = item.title,
+        artist = item.artists.joinToString(", ") { it.name }.ifBlank { item.artistText ?: "" },
+        album = item.album?.title,
+        artwork = item.thumbnailUrl,
+        durationMs = if (item.duration > 0) item.duration * 1000 else C.TIME_UNSET
+    )
+
+    fun fromMedia(
+        mediaId: String, title: String?, artist: String? = null, album: String? = null,
+        artwork: String? = null, durationMs: Long = C.TIME_UNSET
+    ): MediaItem {
+        val meta = MediaMetadata.Builder()
+            .setTitle(title ?: mediaId)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .setArtworkUri(artwork?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() })
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(mediaId)
+            .setUri(uriFor(mediaId, title, artist, album))
+            .setMediaMetadata(meta)
+            .build()
+    }
+}
+
+@OptIn(UnstableApi::class)
+class MusicService : MediaLibraryService() {
+    companion object {
+        @Volatile var instance: MusicService? = null
+            private set
+        const val ROOT_ID = "root"
+        private const val MIN_MEASURE_SECONDS = 20
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var session: MediaLibrarySession? = null
+    private var notifProvider: androidx.media3.session.DefaultMediaNotificationProvider? = null
+    private var player: ExoPlayer? = null
+    private var cache: SimpleCache? = null
+    private var lastMediaId: String? = null
+    /** Position already credited to the current play event/song total. */
+    private var flushedPosMs: Long = 0L
+    /** Latest observed position of the current item (updated while playing). */
+    private var lastObservedPosMs: Long = 0L
+    /** Row id of the currently open history event, if any. */
+    @Volatile private var currentEventId: Long? = null
+    /** Library key of the currently open play (for play-time accounting). */
+    private var currentSongKey: String? = null
+
+    @Volatile private var artworkEnrichRunning = false
+    @Volatile private var artworkRerunRequested = false
+
+    private val loudnessProcessor = LoudnessProcessor()
+    private var normalizationJob: kotlinx.coroutines.Job? = null
+
+    private val mediaEvictor = MutableLruEvictor(1024L * 1024L * 1024L)
+
+    @Volatile private var stopOnTaskClearVolatile: Boolean = false
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        ArtworkCache.init(this)
+        val app = application as App
+        scope.launch {
+            val visitor = Prefs.readAsync(this@MusicService, Settings.VisitorData, "")
+            val cookie = Prefs.readAsync(this@MusicService, Settings.InnerTubeCookie, "")
+            val account = Prefs.readAsync(this@MusicService, Settings.AccountName, "")
+            StreamResolver.init(app, visitor.takeIf { it.isNotBlank() }, cookie.takeIf { it.isNotBlank() }, account.takeIf { it.isNotBlank() })
+            StreamResolver.applyProxyFromPrefs(this@MusicService)
+            StreamResolver.refreshConfigFromPrefs(this@MusicService)
+            EqualizerManager.load(this@MusicService)
+            withContext(Dispatchers.Main) { player?.let { EqualizerManager.applyTo(it.audioSessionId) } }
+            stopOnTaskClearVolatile = Prefs.readAsync(this@MusicService, Settings.StopMusicOnTaskClear, false)
+            val skipSilence = Prefs.readAsync(this@MusicService, Settings.SkipSilence, false)
+            kotlinx.coroutines.withContext(Dispatchers.Main) { player?.skipSilenceEnabled = skipSilence }
+            val songCacheMb = Prefs.readAsync(this@MusicService, Settings.MaxSongCacheSize, 1024)
+            mediaEvictor.maxBytes = songCacheMb.coerceAtLeast(50) * 1024L * 1024L
+        }
+
+        val cacheDir = File(cacheDir, "media_cache").apply { mkdirs() }
+        // Evictor starts at the 1 GiB default; the stored size is applied
+        // asynchronously below once the preference has been read.
+        cache = SimpleCache(cacheDir, mediaEvictor, StandaloneDatabaseProvider(this))
+
+        val upstream = DefaultDataSource.Factory(
+            this,
+            OkHttpDataSource.Factory(object : okhttp3.Call.Factory {
+                override fun newCall(request: okhttp3.Request) = StreamResolver.http.newCall(request)
+            })
+        )
+        val resolving = ResolvingDataSource.Factory(upstream) { dataSpec ->
+            val mediaId = MediaItemFactory.mediaIdFromUri(dataSpec.uri)
+            val url = StreamResolver.resolveBlocking(
+                mediaId,
+                MediaItemFactory.titleFromUri(dataSpec.uri),
+                MediaItemFactory.artistFromUri(dataSpec.uri),
+                MediaItemFactory.albumFromUri(dataSpec.uri)
+            )
+                ?: throw java.io.IOException("No stream for $mediaId")
+            if (url.startsWith("content://media/external/audio/media/")) {
+                // ReplayGain loudness correction from file tags, when tagged.
+                ReplayGainReader.probe(contentResolver, Uri.parse(url))?.let { StreamResolver.recordLoudness(mediaId, it) }
+            }
+            dataSpec.withUri(Uri.parse(url))
+        }
+        val cacheDs = CacheDataSource.Factory().setCache(cache!!).setUpstreamDataSourceFactory(resolving)
+        val mediaSourceFactory = ProgressiveMediaSource.Factory(cacheDs)
+
+        val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean
+            ): androidx.media3.exoplayer.audio.AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .setAudioProcessors(arrayOf(loudnessProcessor))
+                    .build()
+        }
+        player = ExoPlayer.Builder(this, renderersFactory)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                true
+            )
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build().apply {
+                // skipSilence applied async in init launch (see above)
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        Timber.e(error, "player error: %s", error.errorCodeName)
+                        scope.launch {
+                            try {
+                                if (Prefs.readAsync(this@MusicService, Settings.AutoSkipNextOnError, false)) {
+                                    withContext(Dispatchers.Main) {
+                                        val p = player ?: return@withContext
+                                        if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+                                    }
+                                }
+                            } catch (e: Exception) { }
+                        }
+                    }
+
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        if (!playWhenReady) {
+                            flushPlayProgress(this@MusicService.player?.currentPosition ?: lastObservedPosMs)
+                            saveQueue()
+                        }
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_ENDED && StreamResolver.pendingNext.value != null) {
+                            val p = this@MusicService.player
+                            val target = pendingNextTargetIndex()
+                            StreamResolver.pendingNext.value = null
+                            if (p != null && target >= 0) {
+                                p.seekTo(target, 0L)
+                                p.play()
+                            }
+                        }
+                        if (playbackState == Player.STATE_READY) {
+                            EqualizerManager.applyTo(this@MusicService.player?.audioSessionId ?: 0)
+                            this@MusicService.applyNormalization()
+                            val p = this@MusicService.player
+                            val mid = p?.currentMediaItem?.mediaId
+                            val durMs = p?.duration ?: 0L
+                            if (mid != null && durMs > 0) {
+                                scope.launch {
+                                    try {
+                                        val db = (application as App).database
+                                        db.songDao().setDurationIfUnknown(currentSongKey ?: SongItem.fromMediaId(mid).second, durMs / 1000)
+                                    } catch (e: Exception) { }
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                            StreamResolver.pendingNext.value = null
+                        } else if (applyPendingNext(item, reason)) {
+                            return
+                        }
+                        StreamResolver.nowArtworkUri.value = item?.mediaMetadata?.artworkUri?.toString()
+                        // Finalize the previous play (credits its last segment
+                        // to its event row), then open a new history event
+                        // for this item - including same-song replays.
+                        flushPlayProgress(lastObservedPosMs)
+                        currentEventId = null
+                        currentSongKey = null
+                        lastMediaId = item?.mediaId
+                        flushedPosMs = 0L
+                        lastObservedPosMs = 0L
+                        item?.mediaId?.let { mid ->
+                            val meta = item.mediaMetadata
+                            currentSongKey = com.github.nothing3963.music.db.songKey(
+                                meta.title?.toString().orEmpty(),
+                                com.github.nothing3963.music.db.splitArtistNames(meta.artist?.toString()).firstOrNull(),
+                                meta.albumTitle?.toString()
+                            )
+                            scope.launch { currentEventId = recordEvent(mid, meta) }
+                        }
+                        saveQueue()
+                        scheduleArtworkEnrichment()
+                        // Warm the next items' stream URLs while this one plays.
+                        this@MusicService.player?.let { StreamPrefetcher.prefetchNext(it) }
+                        EqualizerManager.applyTo(this@MusicService.player?.audioSessionId ?: 0)
+                        this@MusicService.applyNormalization(item?.mediaId)
+                    }
+
+                    override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                        flushPlayProgress(old.positionMs)
+                        if (old.mediaItem?.mediaId != null && old.mediaItem?.mediaId == new.mediaItem?.mediaId) {
+                            // Seek within the same item: continue accounting from the seek target.
+                            flushedPosMs = new.positionMs
+                            lastObservedPosMs = new.positionMs
+                        }
+                    }
+
+                    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                        saveQueue()
+                    }
+                })
+            }
+
+        val callback = object : MediaLibrarySession.Callback {
+            override fun onGetLibraryRoot(
+                session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
+                params: MediaLibraryService.LibraryParams?
+            ): ListenableFuture<LibraryResult<MediaItem>> =
+                Futures.immediateFuture(
+                    LibraryResult.ofItem(
+                        MediaItemFactory.fromMedia(ROOT_ID, "音乐 Music"), params
+                    )
+                )
+
+            override fun onGetChildren(
+                session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
+                parentId: String, page: Int, pageSize: Int, params: MediaLibraryService.LibraryParams?
+            ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+                val items = mutableListOf<MediaItem>()
+                player?.let { pl ->
+                    for (i in 0 until pl.mediaItemCount) {
+                        pl.getMediaItemAt(i)?.let { items.add(it) }
+                    }
+                }
+                return Futures.immediateFuture(LibraryResult.ofItemList(items, params))
+            }
+
+            override fun onGetItem(
+                session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
+                mediaId: String
+            ): ListenableFuture<LibraryResult<MediaItem>> {
+                val found = (0 until (player?.mediaItemCount ?: 0)).firstNotNullOfOrNull { i ->
+                    player?.getMediaItemAt(i)?.takeIf { it.mediaId == mediaId }
+                }
+                val item = found ?: MediaItemFactory.fromMedia(mediaId, mediaId)
+                return Futures.immediateFuture(LibraryResult.ofItem(item, null))
+            }
+
+            override fun onSearch(
+                session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
+                query: String, params: MediaLibraryService.LibraryParams?
+            ): ListenableFuture<LibraryResult<Void>> =
+                Futures.immediateFuture(LibraryResult.ofVoid(params))
+
+            override fun onGetSearchResult(
+                session: MediaLibrarySession, browser: MediaSession.ControllerInfo,
+                query: String, page: Int, pageSize: Int, params: MediaLibraryService.LibraryParams?
+            ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+                Futures.immediateFuture(LibraryResult.ofItemList(emptyList(), params))
+        }
+
+        val provider = androidx.media3.session.DefaultMediaNotificationProvider(this)
+        provider.setSmallIcon(StreamResolver.notificationIconRes)
+        notifProvider = provider
+        setMediaNotificationProvider(provider)
+        session = MediaLibrarySession.Builder(this, player!!, callback).build()
+        restoreQueue()
+        // Persist playback position periodically so a process killed while
+        // playing still resumes near the right spot instead of track start.
+        scope.launch {
+            while (true) {
+                delay(3000)
+                val text = withContext(Dispatchers.Main) {
+                    val p = player ?: return@withContext null
+                    if (p.isPlaying) {
+                        lastObservedPosMs = p.currentPosition
+                        flushPlayProgress(p.currentPosition)
+                        runCatching { buildQueueJson(p) }.getOrNull()
+                    } else null
+                }
+                if (text != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { queueFile().writeText(text) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Raises the audio cache cap immediately; shrinkages apply from next launch. */
+    fun applySongCacheSizeMb(mb: Int) {
+        val bytes = mb.coerceAtLeast(50) * 1024L * 1024L
+        if (bytes > mediaEvictor.maxBytes) mediaEvictor.maxBytes = bytes
+    }
+
+    /** Re-reads the stop-on-task-clear preference. */
+    fun refreshStopOnTaskClear() {
+        scope.launch {
+            stopOnTaskClearVolatile = Prefs.readAsync(this@MusicService, Settings.StopMusicOnTaskClear, false)
+        }
+    }
+
+    /** Re-reads the skip-silence preference and applies it immediately. */
+    fun applySkipSilence() {
+        scope.launch {
+            val v = Prefs.readAsync(this@MusicService, Settings.SkipSilence, false)
+            withContext(Dispatchers.Main) { player?.skipSilenceEnabled = v }
+        }
+    }
+
+    /** Re-reads proxy preferences and rebuilds the network clients. */
+    fun applyProxyNow() {
+        scope.launch { StreamResolver.applyProxyFromPrefs(this@MusicService) }
+    }
+
+    /**
+     * Applies audio normalization for [mediaId] (defaults to the current
+     * item) through the [LoudnessProcessor] in the audio pipeline:
+     * - setting off: processor disabled, unity player volume;
+     * - known loudness correction (YouTube/ReplayGain/session cache):
+     *   static gain inside the processor;
+     * - unknown: dynamic mode - LUFS is measured live (short-term early,
+     *   cumulative gated integrated as it converges) and the smoothed
+     *   gain follows it; after >= [MIN_MEASURE_SECONDS] the measured
+     *   correction is cached in [StreamResolver] for later plays.
+     * The preference is read fresh so UI toggles take effect immediately.
+     */
+    fun applyNormalization(mediaId: String? = null) {
+        val targetId = mediaId ?: player?.currentMediaItem?.mediaId ?: return
+        normalizationJob?.cancel()
+        normalizationJob = scope.launch {
+            val enabled = Prefs.readAsync(this@MusicService, Settings.AudioNormalization, false)
+            if (!enabled) {
+                loudnessProcessor.setMode(LoudnessProcessor.Mode.DISABLED)
+                setPlayerVolume(targetId, 1f)
+                return@launch
+            }
+            val knownDb = StreamResolver.loudnessCorrectionDb(targetId)
+            if (knownDb != null) {
+                loudnessProcessor.setMode(LoudnessProcessor.Mode.STATIC, knownDb)
+                setPlayerVolume(targetId, 1f)
+                return@launch
+            }
+            loudnessProcessor.setMode(LoudnessProcessor.Mode.DYNAMIC)
+            setPlayerVolume(targetId, 1f)
+            var lastSnapshot: LoudnessProcessor.Snapshot? = null
+            try {
+                while (true) {
+                    val currentId = withContext(Dispatchers.Main) { player?.currentMediaItem?.mediaId }
+                    if (currentId != targetId) break
+                    loudnessProcessor.snapshot()?.let { lastSnapshot = it }
+                    delay(1000)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                finalizeMeasured(targetId, lastSnapshot)
+                throw e
+            }
+            finalizeMeasured(targetId, lastSnapshot)
+        }
+    }
+
+    private fun finalizeMeasured(mediaId: String, snap: LoudnessProcessor.Snapshot?) {
+        val integrated = snap?.integratedLufs ?: return
+        val sampleRate = snap.sampleRate
+        if (sampleRate <= 0) return
+        if (snap.frames < sampleRate * MIN_MEASURE_SECONDS) return
+        StreamResolver.recordLoudness(mediaId, LoudnessProcessor.TARGET_LUFS - integrated)
+    }
+
+    private suspend fun setPlayerVolume(mediaId: String, gain: Float) {
+        withContext(Dispatchers.Main) {
+            val p = player ?: return@withContext
+            if (p.currentMediaItem?.mediaId != mediaId) return@withContext
+            p.volume = gain
+        }
+    }
+
+    /**
+     * Embeds locally cached artwork bytes into the current item's metadata
+     * only, so session consumers that read the metadata bitmap (media
+     * notification, Bluetooth/AVRCP, Android Auto) get image data instead of
+     * only the remote artwork URI. Queue/list items other than the current
+     * one carry no image bytes (artworkUri strings only) to keep the queue
+     * parcel small for Bluetooth browsing stacks. Items are replaced by
+     * mediaId match only, at most once per item.
+     */
+    private fun scheduleArtworkEnrichment() {
+        if (artworkEnrichRunning) {
+            artworkRerunRequested = true
+            return
+        }
+        artworkEnrichRunning = true
+        scope.launch {
+            try {
+                val targets: List<Pair<Int, MediaItem>> = withContext(Dispatchers.Main) {
+                    val p = player ?: return@withContext emptyList()
+                    if (p.mediaItemCount == 0) return@withContext emptyList()
+                    val current = p.currentMediaItemIndex
+                    val indexes = listOf(current)
+                    indexes.mapNotNull { i -> p.getMediaItemAt(i)?.let { i to it } }
+                }
+                for ((index, item) in targets) {
+                    val metadata = item.mediaMetadata
+                    if (metadata.artworkData != null) continue
+                    val artUrl = metadata.artworkUri?.toString() ?: continue
+                    val bytes = ArtworkCache.jpegBytesFor(artUrl) ?: continue
+                    withContext(Dispatchers.Main) {
+                        val p = player ?: return@withContext
+                        if (index !in 0 until p.mediaItemCount) return@withContext
+                        val now = p.getMediaItemAt(index) ?: return@withContext
+                        if (now.mediaId != item.mediaId) return@withContext
+                        if (now.mediaMetadata.artworkData != null) return@withContext
+                        val wasCurrent = index == p.currentMediaItemIndex
+                        val pos = if (wasCurrent) p.currentPosition else 0L
+                        val enriched = now.buildUpon()
+                            .setMediaMetadata(
+                                now.mediaMetadata.buildUpon()
+                                    .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                                    .build()
+                            )
+                            .build()
+                        p.replaceMediaItem(index, enriched)
+                        if (wasCurrent && kotlin.math.abs(p.currentPosition - pos) > 1000L) {
+                            p.seekTo(index, pos)
+                        }
+                    }
+                }
+            } finally {
+                artworkEnrichRunning = false
+                if (artworkRerunRequested) {
+                    artworkRerunRequested = false
+                    scheduleArtworkEnrichment()
+                }
+            }
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    override fun onDestroy() {
+        flushPlayProgress(lastObservedPosMs)
+        saveQueue()
+        session?.run { player.release(); release() }
+        session = null
+        player = null
+        cache?.release()
+        cache = null
+        scope.cancel()
+        instance = null
+        super.onDestroy()
+    }
+
+    /**
+     * Credits listened time up to [endPosMs] for the current play to its
+     * history event row and the song's total play time. Called on pause,
+     * seek, track transitions (with the previous track's last observed
+     * position) and periodically while playing, so the final segment of
+     * a track is not lost on auto-advance.
+     */
+    private fun flushPlayProgress(endPosMs: Long) {
+        val mediaId = lastMediaId ?: return
+        val delta = (endPosMs - flushedPosMs).coerceAtLeast(0L)
+        if (delta < 1000L) return
+        flushedPosMs = endPosMs
+        val eventId = currentEventId
+        val dbId = currentSongKey ?: SongItem.fromMediaId(mediaId).second
+        scope.launch {
+            try {
+                if (Prefs.readAsync(this@MusicService, Settings.PauseListenHistory, false)) return@launch
+                if (StreamResolver.isBlacklisted(listOfNotNull(currentSongKey?.split("|")?.getOrNull(1)))) return@launch
+                val db = (application as App).database
+                eventId?.let { db.eventDao().addPlayTime(it, delta) }
+                db.songDao().addPlayTime(dbId, delta)
+            } catch (e: Exception) { }
+        }
+    }
+
+    /** Playlist index of the pending "play next" song, or -1 when absent/stale. */
+    private fun pendingNextTargetIndex(): Int {
+        val (pendingId, pendingIndex) = StreamResolver.pendingNext.value ?: return -1
+        val p = player ?: return -1
+        if (p.mediaItemCount == 0) return -1
+        if (pendingIndex in 0 until p.mediaItemCount && p.getMediaItemAt(pendingIndex).mediaId == pendingId) {
+            return pendingIndex
+        }
+        val cur = p.currentMediaItemIndex
+        for (k in 1..p.mediaItemCount) {
+            val idx = (cur + k) % p.mediaItemCount
+            if (p.getMediaItemAt(idx).mediaId == pendingId) return idx
+        }
+        return -1
+    }
+
+    /**
+     * Redirects an automatic/manual advance to the pending "play next" song
+     * without reordering the queue. Returns true when a redirect seek was
+     * issued (caller should skip handling the briefly-current item).
+     */
+    private fun applyPendingNext(item: MediaItem?, reason: Int): Boolean {
+        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+            reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+        ) return false
+        val pending = StreamResolver.pendingNext.value ?: return false
+        val p = player ?: return false
+        if (item?.mediaId == pending.first) {
+            StreamResolver.pendingNext.value = null
+            return false
+        }
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && p.repeatMode == Player.REPEAT_MODE_ONE) {
+            return false
+        }
+        val target = pendingNextTargetIndex()
+        StreamResolver.pendingNext.value = null
+        if (target < 0) return false
+        p.seekTo(target, 0L)
+        p.play()
+        return true
+    }
+
+    /**
+     * Opens a history event for this play (one per play, including
+     * same-song replays) and ensures the song (+artists) exist in the
+     * library DB. [meta] is snapshotted synchronously at transition
+     * time by the caller. Returns the new event row id, or null when
+     * listening-history recording is paused / on failure.
+     */
+    private suspend fun recordEvent(mediaId: String, meta: androidx.media3.common.MediaMetadata?): Long? {
+        try {
+            if (Prefs.readAsync(this, Settings.PauseListenHistory, false)) return null
+            val db = (application as App).database
+            val (source, id) = SongItem.fromMediaId(mediaId)
+            val now = System.currentTimeMillis()
+            val title = meta?.title?.toString()?.takeIf { it.isNotBlank() } ?: id
+            val artistText = meta?.artist?.toString()
+            val albumTitle = meta?.albumTitle?.toString()?.takeIf { it.isNotBlank() }
+            val artwork = meta?.artworkUri?.toString()
+            val artistNames = com.github.nothing3963.music.db.splitArtistNames(artistText)
+            if (StreamResolver.isBlacklisted(artistNames)) return null
+            val primaryArtist = artistNames.firstOrNull()
+            val effectiveAlbum = albumTitle?.takeIf { !com.github.nothing3963.music.db.isMissingAlbum(it) }
+            val existing = com.github.nothing3963.music.db.resolveExistingSong(db.songDao(), title, primaryArtist, albumTitle, source.name)
+            val dbKey = existing?.id ?: com.github.nothing3963.music.db.songKey(title, primaryArtist, effectiveAlbum)
+            if (existing == null) {
+                db.songDao().insert(
+                    Song(
+                        id = dbKey, title = title,
+                        duration = -1L,
+                        thumbnailUrl = artwork,
+                        albumName = effectiveAlbum,
+                        trackNumber = meta?.trackNumber ?: 0,
+                        albumArtist = com.github.nothing3963.music.db.firstAlbumArtist(meta?.albumArtist?.toString()),
+                        releaseYear = meta?.recordingYear ?: 0,
+                        createDate = now, modifyDate = now,
+                        sourceIds = com.github.nothing3963.music.db.mergeSourceIds(null, source.name, id)
+                    )
+                )
+            } else {
+                db.songDao().update(
+                    existing.copy(
+                        thumbnailUrl = existing.thumbnailUrl ?: artwork,
+                        albumName = existing.albumName?.takeIf { !com.github.nothing3963.music.db.isMissingAlbum(it) } ?: effectiveAlbum,
+                        trackNumber = (meta?.trackNumber ?: 0).takeIf { it > 0 } ?: existing.trackNumber,
+                        albumArtist = com.github.nothing3963.music.db.firstAlbumArtist(meta?.albumArtist?.toString())
+                            ?: existing.albumArtist?.let { com.github.nothing3963.music.db.firstAlbumArtist(it) },
+                        releaseYear = (meta?.recordingYear ?: 0).takeIf { it > 0 } ?: existing.releaseYear,
+                        sourceIds = com.github.nothing3963.music.db.mergeSourceIds(existing.sourceIds, source.name, id),
+                        modifyDate = now
+                    )
+                )
+            }
+            if (artistNames.isNotEmpty()) {
+                artistNames.forEachIndexed { index, artistName ->
+                        val key = com.github.nothing3963.music.db.artistKey(artistName)
+                        val existingArtist = db.artistDao().getById(key)
+                        db.artistDao().insert(
+                            com.github.nothing3963.music.db.entities.Artist(
+                                id = key,
+                                name = existingArtist?.name ?: artistName,
+                                sourceIds = com.github.nothing3963.music.db.mergeSourceIds(existingArtist?.sourceIds, source.name, null),
+                                thumbnailUrl = existingArtist?.thumbnailUrl,
+                                bannerUrl = existingArtist?.bannerUrl,
+                                description = existingArtist?.description,
+                                createDate = existingArtist?.createDate ?: now,
+                                lastUpdateTime = now
+                            )
+                        )
+                        db.mapDao().insertSongArtists(
+                            listOf(
+                                com.github.nothing3963.music.db.entities.SongArtistMap(
+                                    songId = dbKey, artistId = key, position = index
+                                )
+                            )
+                        )
+                    }
+            }
+            return db.eventDao().insert(DbEvent(songId = dbKey, timestamp = now, playTime = 0L))
+        } catch (e: Exception) {
+            Timber.w(e, "recordEvent failed")
+            return null
+        }
+    }
+
+    private fun queueFile(): File = File(filesDir, "queue.json")
+
+    fun saveQueue() {
+        val p = player ?: return
+        val text = try {
+            buildQueueJson(p)
+        } catch (e: Exception) {
+            Timber.w(e, "saveQueue failed")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                queueFile().writeText(text)
+            } catch (e: Exception) {
+                Timber.w(e, "saveQueue failed")
+            }
+        }
+    }
+
+    private fun buildQueueJson(p: Player): String {
+        val arr = JSONArray()
+        for (i in 0 until p.mediaItemCount) {
+            val item = p.getMediaItemAt(i) ?: continue
+            val o = JSONObject()
+            o.put("mediaId", item.mediaId)
+            o.put("title", item.mediaMetadata.title?.toString() ?: "")
+            o.put("artist", item.mediaMetadata.artist?.toString() ?: "")
+            o.put("album", item.mediaMetadata.albumTitle?.toString() ?: "")
+            o.put("artwork", item.mediaMetadata.artworkUri?.toString() ?: "")
+            o.put("index", i)
+            arr.put(o)
+        }
+        val root = JSONObject()
+        root.put("items", arr)
+        root.put("index", if (p.mediaItemCount > 0) p.currentMediaItemIndex else 0)
+        root.put("position", p.currentPosition)
+        root.put("shuffle", p.shuffleModeEnabled)
+        root.put("repeat", p.repeatMode)
+        return root.toString()
+    }
+
+    fun refreshNotificationIcon() {
+        notifProvider?.setSmallIcon(StreamResolver.notificationIconRes)
+        // triggerNotificationUpdate must run on the application (main) thread;
+        // callers may be on IO/background threads.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            triggerNotificationUpdate()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { triggerNotificationUpdate() }
+        }
+    }
+
+    private fun restoreQueue() {
+        val p = player ?: return
+        scope.launch {
+            try {
+                val persistent = Prefs.readAsync(this@MusicService, Settings.PersistentQueue, true)
+                if (!persistent) return@launch
+                val f = queueFile()
+                if (!f.exists()) return@launch
+                val root = JSONObject(f.readText())
+                val arr = root.optJSONArray("items") ?: return@launch
+                if (arr.length() == 0) return@launch
+                val items = mutableListOf<MediaItem>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    items.add(
+                        MediaItemFactory.fromMedia(
+                            mediaId = o.optString("mediaId"),
+                            title = o.optString("title"),
+                            artist = o.optString("artist"),
+                            album = o.optString("album"),
+                            artwork = o.optString("artwork").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+                val idx = root.optInt("index", 0).coerceIn(0, items.lastIndex)
+                val pos = root.optLong("position", 0L)
+                // ExoPlayer must be touched from the application thread.
+                withContext(Dispatchers.Main) {
+                    p.setMediaItems(items, idx, pos)
+                    p.shuffleModeEnabled = root.optBoolean("shuffle", false)
+                    p.repeatMode = root.optInt("repeat", Player.REPEAT_MODE_OFF)
+                    p.prepare()
+                    // Resume playback from the last position when the app reopens.
+                    p.play()
+                    scheduleArtworkEnrichment()
+                }
+            } catch (e: Exception) {
+                Timber.w(e, "restoreQueue failed")
+            }
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        saveQueue()
+        val stop = stopOnTaskClearVolatile
+        if (stop) {
+            player?.stop()
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+}

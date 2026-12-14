@@ -1,0 +1,140 @@
+plugins {
+    id 'com.android.application'
+//    id 'org.jetbrains.kotlin.android'
+    id 'com.google.devtools.ksp'
+    id 'org.jetbrains.kotlin.plugin.serialization' version '2.5.0'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+kotlin {
+    jvmToolchain(25)
+}
+
+android {
+    namespace 'com.github.nothing3963.music'
+    compileSdk 37
+    compileSdkMinor 1
+
+    defaultConfig {
+        applicationId 'com.github.nothing3963.music'
+        minSdk 24
+        targetSdk 33
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    signingConfigs {
+        if (project.hasProperty('RELEASE_STORE_FILE')) {
+            create('release') {
+                storeFile new File(project.property('RELEASE_STORE_FILE').toString())
+                storePassword project.property('RELEASE_STORE_PASSWORD').toString()
+                keyAlias project.property('RELEASE_KEY_ALIAS').toString()
+                keyPassword project.property('RELEASE_KEY_PASSWORD').toString()
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.findByName('release')
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_25
+        targetCompatibility JavaVersion.VERSION_25
+        coreLibraryDesugaringEnabled true
+    }
+
+    lint {
+        toolchain {
+            languageVersion.set(JavaLanguageVersion.of(25))
+        }
+    }
+
+    buildFeatures {
+        compose true
+        viewBinding = true
+    }
+
+    packaging {
+        resources {
+            excludes += ['META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/*.MF']
+            pickFirsts += ['META-INF/services/**']
+        }
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = true
+    }
+    ndkVersion = '28.2.13676358'
+    buildToolsVersion = '37.0.0'
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.5.0'
+
+    implementation 'androidx.core:core-ktx:1.19.1'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.1'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.1'
+    implementation 'androidx.savedstate:savedstate:1.5.0'
+    implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
+    implementation 'androidx.palette:palette:1.1.0'
+
+    implementation 'androidx.compose.ui:ui:1.13.1'
+    implementation 'androidx.compose.ui:ui-graphics:1.13.1'
+    implementation 'androidx.compose.ui:ui-text:1.13.1'
+    implementation 'androidx.compose.ui:ui-unit:1.13.1'
+    implementation 'androidx.compose.ui:ui-util:1.13.1'
+    implementation 'androidx.compose.runtime:runtime:1.13.1'
+    implementation 'androidx.compose.runtime:runtime-saveable:1.13.1'
+    implementation 'androidx.compose.foundation:foundation:1.13.1'
+    implementation 'androidx.compose.foundation:foundation-layout:1.13.1'
+    implementation 'androidx.compose.animation:animation:1.13.1'
+    implementation 'androidx.compose.animation:animation-core:1.13.1'
+    implementation 'androidx.compose.material:material-icons-core:1.7.8'
+    implementation 'androidx.compose.material:material-icons-extended:1.7.8'
+    implementation 'androidx.compose.material3:material3:1.5.0'
+
+    implementation 'androidx.datastore:datastore:1.3.0'
+    implementation 'androidx.datastore:datastore-preferences:1.3.0'
+    implementation 'androidx.room:room-runtime:2.8.5'
+    implementation 'androidx.room:room-ktx:2.8.5'
+    ksp 'androidx.room:room-compiler:2.8.5'
+    implementation 'androidx.navigation:navigation-compose:2.10.2'
+
+    implementation 'androidx.media3:media3-common:1.11.1'
+    implementation 'androidx.media3:media3-database:1.11.1'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    implementation 'androidx.media3:media3-session:1.11.1'
+    implementation 'androidx.media3:media3-extractor:1.11.1'
+
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'io.ktor:ktor-client-core:3.6.2'
+    implementation 'io.ktor:ktor-client-okhttp:3.6.2'
+    implementation 'io.ktor:ktor-client-content-negotiation:3.6.2'
+    implementation 'io.ktor:ktor-serialization-kotlinx-json:3.6.2'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0'
+
+    implementation 'io.coil-kt.coil3:coil-compose:3.7.0'
+    implementation 'io.coil-kt.coil3:coil-network-okhttp:3.7.0'
+    implementation 'com.jakewharton.timber:timber:5.0.1'
+    implementation 'com.google.android.material:material:1.14.0'
+    implementation 'me.tatarka.google.material:material-color-utilities:0.1.2'
+
+    // Traditional -> Simplified Chinese conversion for database identity keys.
+    // chinese-utils: ~273KB jar, no transitive dependencies (opencc4j was ~560KB + deps).
+    implementation 'com.luhuiguo:chinese-utils:1.0'
+
+    testImplementation 'junit:junit:4.13.2'
+}

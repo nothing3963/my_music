@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">音樂</string>
+    <string name="now_playing">播放</string>
+    <string name="queue_title">正在播放</string>
+    <string name="sort_by_name">按名字排序</string>
+    <string name="sort_az">A-Z</string>
+    <string name="sort_za">Z-A</string>
+    <string name="sort_ascending">正序</string>
+    <string name="sort_descending">倒序</string>
+    <string name="play_count_fmt">%1$d 次播放</string>
+    <string name="stats_range_week_1">周</string>
+    <string name="stats_range_month_1">月</string>
+    <string name="stats_range_months_3">季度</string>
+    <string name="stats_range_months_6">半年</string>
+    <string name="stats_empty">暫無播放記錄</string>
+    <string name="search_history_hint">搜尋歷史</string>
+    <string name="local_search_hint">搜尋標題 / 歌手 / 專輯</string>
+    <string name="filter">過濾</string>
+    <string name="fetch_all_songs">拉取全部歌曲</string>
+    <string name="filter_hint">輸入關鍵詞過濾</string>
+    <string name="history_empty_text">暫無歷史記錄</string>
+    <string name="shuffle_play">隨機播放</string>
+    <string name="view_song_info">檢視歌曲資訊</string>
+    <string name="delete_song_title">刪除歌曲</string>
+    <string name="delete_song_confirm_body">此操作不可恢復，確定刪除該檔案嗎？</string>
+    <string name="close">關閉</string>
+    <string name="field_title">標題</string>
+    <string name="field_artist">歌手</string>
+    <string name="field_file_size">檔案大小</string>
+    <string name="field_file_path">檔案路徑</string>
+    <string name="delete_failed">刪除失敗</string>
+    <string name="add_artist_blacklist">加入黑名單</string>
+    <string name="artist_blacklist">歌手黑名單</string>
+    <string name="artist_blacklist_empty">黑名單為空</string>
+    <string name="remove_from_blacklist">移出黑名單</string>
+    <string name="local_scan_section">本地檔案掃描</string>
+    <string name="local_min_size_title">本地音訊最小大小</string>
+    <string name="local_min_size_subtitle">小於該大小的本地檔案不會出現在本地列表中</string>
+    <string name="no_filter">不過濾</string>
+    <string name="proxy_enabled">啟用代理</string>
+    <string name="proxy_type">代理型別</string>
+    <string name="proxy_url">代理地址</string>
+    <string name="proxy_not_set">未設定</string>
+    <string name="local_min_duration_title">本地音訊最短時長</string>
+    <string name="local_min_duration_subtitle">小於該時長的本地檔案不會出現在本地列表中</string>
+    <string name="local_duration_unit">秒</string>
+    <string name="cover_style_circle">圓形封面</string>
+    <string name="cover_style_square">方形封面</string>
+    <string name="daily_picks">每日推薦</string>
+    <string name="history">歷史</string>
+    <string name="stats">統計</string>
+    <string name="history_and_stats">歷史</string>
+    <string name="local">本地</string>
+    <string name="import_label">匯入</string>
+    <string name="today_plays">今日</string>
+    <string name="recommended_for_you">為你推薦</string>
+    <string name="recommended_playlists">推薦歌單</string>
+    <string name="home_recommended_tab">推薦</string>
+    <string name="home_rankings_tab">榜單</string>
+    <string name="home_categories_tab">分類</string>
+    <string name="guess_you_like">猜你喜歡</string>
+    <string name="newest">最新</string>
+    <string name="hottest">最熱</string>
+    <string name="play_all">播放全部</string>
+    <string name="list_actions">列表操作</string>
+    <string name="search_hint">搜尋你想搜的音樂或歌手</string>
+    <string name="search">搜尋</string>
+    <string name="songs">歌曲</string>
+    <string name="artists">歌手</string>
+    <string name="playlists">歌單</string>
+    <string name="albums">專輯</string>
+    <string name="trending_searches">熱門搜尋</string>
+    <string name="no_results">沒有找到相關結果</string>
+    <string name="load_more">載入更多</string>
+    <string name="src_kuwo">酷我</string>
+    <string name="src_kugou">酷狗</string>
+    <string name="src_netease">網易</string>
+    <string name="switch_source">切換來源</string>
+    <string name="lyrics">歌詞</string>
+    <string name="sleep_timer">睡眠定時</string>
+    <string name="add_to_playlist">新增到歌單</string>
+    <string name="more">更多</string>
+    <string name="like">收藏</string>
+    <string name="unlike">取消收藏</string>
+    <string name="previous">上一首</string>
+    <string name="next">下一首</string>
+    <string name="pause">暫停</string>
+    <string name="play">播放</string>
+    <string name="play_pause">播放/暫停</string>
+    <string name="repeat_mode">迴圈模式</string>
+    <string name="translate_lyrics">翻譯歌詞</string>
+    <string name="nothing_playing">暫無播放</string>
+    <string name="add_to_library">新增到資料庫</string>
+    <string name="add_all_to_library">全部新增到資料庫</string>
+    <string name="remove_from_library">從資料庫移除</string>
+    <string name="remove_record">移除記錄</string>
+    <string name="rename_playlist">重新命名歌單</string>
+    <string name="add_songs_to_playlist">新增歌曲</string>
+    <string name="remove_from_playlist">從歌單移除</string>
+    <string name="search_library_hint">搜尋資料庫歌曲</string>
+    <string name="no_songs_to_add">資料庫暫無可新增的歌曲</string>
+    <string name="removed_from_library">已移出資料庫</string>
+    <string name="no_songs_yet">暫無歌曲</string>
+    <string name="drag_handle_hint">拖動右側手柄排序</string>
+    <string name="shuffle_order">打亂順序</string>
+    <string name="lock_queue">鎖定佇列</string>
+    <string name="unlock_queue">解鎖佇列</string>
+    <string name="drag_reorder">拖拽排序</string>
+    <string name="menu">選單</string>
+    <string name="play_next">播放下一首</string>
+  <string name="add_to_current">加入播放</string>
+  <string name="added_to_current">已加入播放</string>
+    <string name="already_in_queue">已在播放列表中</string>
+    <string name="player_not_ready">播放器未就緒</string>
+    <string name="remove_from_queue">移出佇列</string>
+    <string name="download">下載</string>
+    <string name="downloaded">下載完成</string>
+    <string name="download_failed">下載失敗</string>
+    <string name="save_to_local_playlist">儲存到歌單</string>
+    <string name="save_as_local_playlist">儲存為歌單</string>
+    <string name="saved_to_library">已儲存到資料庫</string>
+    <string name="added_all_to_library_fmt">已新增 %1$d 首到資料庫</string>
+    <string name="artist_name_fmt">歌手: %1$s</string>
+    <string name="saved_as_local_playlist">已儲存為歌單</string>
+    <string name="sync_playlist">同步歌單</string>
+    <string name="sync_playlist_done_fmt">同步完成，新增 %1$d 首</string>
+    <string name="sync_playlist_up_to_date">已是最新，無新增歌曲</string>
+    <string name="sync_playlist_failed">同步失敗，請檢查網路或登入狀態</string>
+    <string name="playlist_origin_fmt">來源: %1$s</string>
+    <string name="untitled_playlist">未命名歌單</string>
+    <string name="imported_playlist">匯入歌單</string>
+    <string name="imported_playlist_id_fmt">匯入歌單 %1$s</string>
+    <string name="unknown_song">未知歌曲</string>
+    <string name="home_hot_search_query">最新熱歌</string>
+    <string name="download_file_exists_title">檔案已存在</string>
+    <string name="download_file_exists_body">%1$s 已存在。選擇覆蓋、改名儲存或取消。</string>
+    <string name="overwrite_btn">覆蓋</string>
+    <string name="rename_btn">改名</string>
+    <string name="file_name">檔名</string>
+    <string name="bluetooth_artwork_section">藍芽封面</string>
+    <string name="refresh_song_info">重新整理歌曲資訊</string>
+    <string name="refreshing_text">重新整理中…</string>
+    <string name="refresh_btn">重新整理</string>
+    <string name="refresh_all_song_info">全部重新整理</string>
+  <string name="song_info_merged">合併</string>
+    <string name="src_local">本地</string>
+    <string name="song_info_source_unavailable">該來源資訊暫時無法獲取</string>
+    <string name="field_file_name">檔名</string>
+    <string name="field_track">音軌</string>
+    <string name="field_year">年份</string>
+    <string name="field_album_artist">專輯歌手</string>
+    <string name="field_album_songs">專輯歌曲數</string>
+    <string name="field_album_desc">專輯簡介</string>
+    <string name="refreshed_all_fmt">%1$d/%2$d 首已重新整理</string>
+    <string name="song_info_refreshed">歌曲資訊已重新整理</string>
+    <string name="song_info_refresh_failed">重新整理失敗</string>
+    <string name="bluetooth_artwork_enabled">藍芽封面傳輸</string>
+    <string name="bluetooth_artwork_enabled_desc">關閉後車載只顯示歌曲名/歌手，不傳封面</string>
+    <string name="bluetooth_artwork_size">封面大小</string>
+    <string name="bluetooth_artwork_format">傳輸格式</string>
+    <string name="sleep_minutes_fmt">%1$d 分鐘</string>
+    <string name="sleep_stop_after_fmt">%1$d 分鐘後停止播放</string>
+    <string name="sleep_cancelled">已取消睡眠定時</string>
+    <string name="done_btn">完成</string>
+    <string name="reset_btn">重置</string>
+    <string name="tempo_speed_fmt">速度 %1$sx</string>
+    <string name="tempo_pitch_fmt">音調 %1$s</string>
+    <string name="eq_system_unsupported">裝置不支援系統均衡器</string>
+    <string name="quality_ultra">320kbps 以上</string>
+    <string name="quality_below_fmt">%1$s 以下</string>
+    <string name="quality_unlimited">不限</string>
+    <string name="default_quality_fmt">預設（%1$s）</string>
+    <string name="toggle_view">切換檢視</string>
+    <string name="master_switch">總開關</string>
+    <string name="delete">刪除</string>
+    <string name="create">建立</string>
+    <string name="cancel">取消</string>
+    <string name="retry">重試</string>
+    <string name="clear">清除</string>
+    <string name="back">返回</string>
+    <string name="sort">排序</string>
+    <string name="fail_artist_songs">獲取歌手歌曲失敗</string>
+    <string name="fail_album">獲取專輯失敗</string>
+    <string name="fail_playlist">獲取歌單詳情失敗</string>
+    <string name="fail_ranking">獲取排行榜失敗</string>
+  <string name="playlist_details">歌單詳情</string>
+  <string name="album_details">詳細資訊</string>
+    <string name="chart">排行榜</string>
+    <string name="new_playlist">新建歌單</string>
+    <string name="playlist_name">歌單名稱</string>
+    <string name="no_local_playlists">暫無歌單，先新建一個吧</string>
+    <string name="open">開啟</string>
+    <string name="local_songs">本地歌曲</string>
+    <string name="songs_i_like">我收藏的歌曲</string>
+    <string name="downloaded_songs">下載歌曲</string>
+    <string name="play_history">播放歷史</string>
+    <string name="library_songs">曲庫歌曲</string>
+    <string name="sources">音源</string>
+    <string name="sources_master_switch">音源總開關</string>
+    <string name="sources_master_switch_sub">一鍵關閉全部音源功能（搜尋/榜單/分類/推薦/播放），不會清除各音源的單獨設定</string>
+    <string name="enable_search">開啟搜尋</string>
+    <string name="enable_quality_retry">音質降級重試</string>
+    <string name="enable_charts">開啟榜單</string>
+    <string name="enable_categories">開啟分類</string>
+    <string name="categories_all_off_hint">已關閉全部音源的榜單與分類，可在設定中重新開啟。</string>
+    <string name="enable_recommendations">開啟推薦</string>
+    <string name="section_backup">資料備份</string>
+    <string name="backup_export">匯出備份</string>
+    <string name="backup_export_sub">匯出配置、歌曲與歌單資料庫為一個 ZIP 檔案</string>
+    <string name="backup_import">匯入備份</string>
+    <string name="backup_import_sub">從備份 ZIP 恢復，當前資料將被覆蓋</string>
+    <string name="backup_import_select_note">選擇要匯入的內容。已選專案將被備份內容替換，未選專案保持當前資料不變。已下載的音訊檔案不在備份內。</string>
+    <string name="backup_content_settings">設定</string>
+    <string name="backup_content_songs">歌曲</string>
+    <string name="backup_content_artists">歌手</string>
+    <string name="backup_content_albums">專輯</string>
+    <string name="backup_content_playlists">歌單</string>
+    <string name="backup_content_favorites">收藏</string>
+    <string name="backup_content_play_history">播放歷史</string>
+    <string name="backup_content_search_history">搜尋歷史</string>
+    <string name="backup_content_downloads">下載記錄</string>
+    <string name="backup_working">正在處理…</string>
+    <string name="backup_export_ok">備份匯出成功</string>
+    <string name="backup_import_ok">備份匯入成功</string>
+    <string name="backup_failed_fmt">操作失敗：%1$s</string>
+    <string name="section_library_maintenance">曲庫維護</string>
+    <string name="rebuild_library_title">重新整理重建曲庫</string>
+    <string name="rebuild_library_sub">修正歌曲、歌手、專輯資訊並重建關聯關係，重新統計專輯歌曲數與時長</string>
+    <string name="rebuild_library_confirm_title">重建曲庫資料庫？</string>
+    <string name="rebuild_library_confirm_body">將根據現有歌曲與各音源記錄重建歌手、專輯及其關聯關係，並補齊缺失的歌曲資訊。歌單、收藏、播放記錄與本地音訊檔案不會受影響。</string>
+    <string name="rebuild_library_working">正在重建曲庫資料庫…</string>
+    <string name="rebuild_library_ok_fmt">重建完成：%1$d 首歌曲，%2$d 位歌手，%3$d 張專輯</string>
+    <string name="rebuild_library_action">重建</string>
+    <string name="enable_candidate">開啟候選</string>
+    <string name="listening_quality">聽歌音質</string>
+    <string name="download_quality">下載音質</string>
+    <string name="default_listen_quality">預設聽歌音質</string>
+    <string name="default_download_quality">預設下載音質</string>
+    <string name="quality_default_hint">未單獨設定音源音質時使用</string>
+    <string name="move_up">上移</string>
+    <string name="move_down">下移</string>
+    <string name="language">語言</string>
+    <string name="privacy_title">隱私政策提示</string>
+    <string name="privacy_welcome">歡迎使用音樂！</string>
+    <string name="privacy_body1">為了給您提供更好的服務體驗，我們需要您授權以下許可權：</string>
+    <string name="privacy_body2">我們承諾：您的個人資訊僅用於提供和最佳化服務，絕不會洩露給第三方。</string>
+    <string name="privacy_body3">點選“同意”即表示您已閱讀並同意我們的隱私政策。</string>
+    <string name="agree_continue">同意並繼續</string>
+    <string name="disagree">不同意</string>
+    <string name="custom_download_path">自定義下載路徑</string>
+    <string name="storage_permission_required">需要儲存許可權</string>
+    <string name="clear_downloads_confirm">清除所有下載？</string>
+    <string name="clear_downloads_body">將刪除全部已下載歌曲檔案，此操作不可恢復。</string>
+    <string name="clear_listen_confirm">清除收聽歷史？</string>
+    <string name="clear_listen_body">將刪除全部收聽歷史記錄。</string>
+    <string name="clear_search_confirm">清除搜尋歷史？</string>
+    <string name="clear_search_body">將刪除全部搜尋歷史記錄。</string>
+    <string name="song_count_fmt">共%1$d首歌曲</string>
+    <string name="song_count_progress_fmt">已載入 %1$d / 共 %2$d 首歌曲</string>
+    <string name="playlist_contains_fmt">歌單包含 %1$d 首歌曲</string>
+    <string name="playlist_id_fmt">歌單ID: %1$s</string>
+    <string name="ranking_id_fmt">排行榜ID: %1$s</string>
+    <string name="song_count_unit">%1$d 首</string>
+    <string name="app_icon_title">應用圖示</string>
+    <string name="follow_system">跟隨系統</string>
+    <string name="icon_default">預設</string>
+    <string name="icon_teal">青綠</string>
+    <string name="icon_white">白色</string>
+    <string-array name="default_hot_words">
+        <item>周杰倫</item>
+        <item>薛之謙</item>
+        <item>林俊杰</item>
+        <item>陳奕迅</item>
+        <item>李榮浩</item>
+        <item>鄧紫棋</item>
+        <item>Taylor Swift</item>
+        <item>周深</item>
+        <item>五月天</item>
+        <item>毛不易</item>
+        <item>許嵩</item>
+        <item>張學友</item>
+        <item>李宇春</item>
+        <item>王力宏</item>
+        <item>林宥嘉</item>
+        <item>劉若英</item>
+        <item>Beyond</item>
+        <item>孫燕姿</item>
+    </string-array>
+    <string name="icon_purple">紫色</string>
+    <string name="icon_blue">藍色</string>
+    <string name="icon_cream">奶黃色</string>
+    <string name="tab_home">首頁</string>
+    <string name="tab_categories">分類</string>
+    <string name="tab_profile">我的</string>
+    <string name="tab_library">曲庫</string>
+    <string name="tab_liked">收藏</string>
+    <string name="date_added">新增日期</string>
+    <string name="tempo_pitch">變速與音調</string>
+    <string name="player_audio_title">播放</string>
+    <string name="storage_title">儲存</string>
+    <string name="privacy_page">隱私</string>
+    <string name="appearance_page">外觀</string>
+    <string name="show_lyrics_default">預設顯示歌詞</string>
+    <string name="artists_empty">歌手將顯示在這裡</string>
+    <string name="albums_empty">專輯將顯示在這裡</string>
+    <string name="liked_empty">收藏的歌曲將顯示在這裡</string>
+    <string name="downloaded_empty">下載的歌曲將顯示在這裡</string>
+    <string name="history_empty">播放歷史將顯示在這裡</string>
+    <string name="library_empty">曲庫歌曲將顯示在這裡</string>
+    <string name="playlists_empty">你的歌單將顯示在這裡</string>
+    <string name="loading_lyrics">載入歌詞中…</string>
+    <string name="equalizer">均衡器</string>
+    <string name="equalizer_enabled">啟用均衡器</string>
+    <string name="equalizer_custom">自定義</string>
+    <string name="preset_flat">平坦</string>
+    <string name="preset_pop">流行</string>
+    <string name="preset_rock">搖滾</string>
+    <string name="preset_jazz">爵士</string>
+    <string name="preset_classical">古典</string>
+    <string name="preset_system">系統</string>
+    <string name="equalizer_preset">預設</string>
+    <string name="eq_system_hint">系統均衡器已接管本播放會話，請在系統面板中調節。</string>
+    <string name="equalizer_unavailable">裝置均衡器不可用</string>
+    <string name="skip_silence">跳過靜音</string>
+    <string name="audio_normalization">音訊歸一化</string>
+    <string name="enable_lrclib">啟用 LrcLib 歌詞源</string>
+    <string name="enable_kugou_lyrics">啟用酷狗歌詞源</string>
+    <string name="persistent_queue">保留播放佇列</string>
+    <string name="persistent_queue_sub">啟動時恢復上次的播放佇列</string>
+    <string name="auto_load_more">自動載入更多歌曲</string>
+    <string name="auto_load_more_sub">播放佇列到達結尾時自動補充更多歌曲（若可用）</string>
+    <string name="auto_skip_next">出錯自動下一首</string>
+    <string name="stop_on_task_clear">清除任務時停止播放</string>
+    <string name="section_player">播放器</string>
+    <string name="section_queue">佇列</string>
+    <string name="section_downloaded">已下載歌曲</string>
+    <string name="section_song_cache">歌曲快取</string>
+    <string name="section_image_cache">圖片快取</string>
+    <string name="section_listen_history">收聽歷史</string>
+    <string name="pause_listen_history">暫停記錄收聽歷史</string>
+    <string name="clear_listen_history">清除收聽歷史</string>
+    <string name="section_search_history">搜尋歷史</string>
+    <string name="pause_search_history">暫停記錄搜尋歷史</string>
+    <string name="clear_search_history">清除搜尋歷史</string>
+    <string name="section_account">賬號</string>
+    <string name="cookie_login_title">賬號</string>
+    <string name="cookie_login_hint">在下方網頁登入賬號，完成後點選儲存。</string>
+    <string name="cookie_manual_hint">從登入後的請求中複製 Cookie（需包含 token、userid）。</string>
+    <string name="cookie_web_login">網頁登入</string>
+    <string name="cookie_manual">手動貼上 Cookie</string>
+    <string name="cookie_set">已設定</string>
+    <string name="cookie_unset">未設定</string>
+    <string name="qr_login">掃碼登入</string>
+    <string name="qr_waiting">等待掃碼…</string>
+    <string name="qr_scanned">已掃碼，請在酷狗 App 中確認</string>
+    <string name="qr_expired">二維碼已過期</string>
+    <string name="qr_success">登入成功</string>
+    <string name="qr_failed">二維碼獲取失敗</string>
+    <string name="qr_refresh">重新整理二維碼</string>
+    <string name="section_misc">其他</string>
+    <string name="section_theme">主題</string>
+    <string name="disable_screenshot">禁止截圖</string>
+    <string name="disable_screenshot_sub">開啟後將禁用截圖及在最近任務中顯示應用畫面。</string>
+    <string name="enable_dynamic_theme">啟用動態主題</string>
+    <string name="dark_theme_title">深色主題</string>
+    <string name="theme_dark">深色</string>
+    <string name="theme_light">淺色</string>
+    <string name="pure_black">純黑背景</string>
+    <string name="show_profile_quote">顯示「我的」頁寄語</string>
+    <string-array name="profile_quotes">
+        <item>何時葡萄先熟透，你要靜候再靜候</item>
+        <item>風會記得每一朵花的香，路會記得你走過的每一步</item>
+        <item>慢慢來，比較快</item>
+        <item>山高路遠，但見風光無限</item>
+        <item>心若向陽，無謂悲傷</item>
+        <item>願你歷盡千帆，歸來仍是少年</item>
+        <item>所有的美好，都值得被溫柔以待</item>
+        <item>生活不是等待風暴過去，而是學會在雨中起舞</item>
+        <item>把日子過成詩，把平凡過成歌</item>
+        <item>願你的努力，終有迴響</item>
+        <item>星光不問趕路人，時光不負有心人</item>
+        <item>你所熱愛的，就是你的生活</item>
+        <item>路雖遠，行則將至；事雖難，做則必成</item>
+        <item>保持熱愛，奔赴山海</item>
+        <item>每一次日出，都是新的開始</item>
+        <item>不必匆忙，歲月自有答案</item>
+        <item>把喜歡的事做到極致，好運自然會來</item>
+        <item>願你眼裡有光，心中有暖，腳下有路</item>
+        <item>盡人事，聽天命</item>
+        <item>心之所向，素履以往</item>
+        <item>每一個不曾起舞的日子，都是對生命的辜負</item>
+        <item>但行好事，莫問前程</item>
+        <item>縱有疾風起，人生不言棄</item>
+        <item>重要的不是身在何處，而是心向何方</item>
+        <item>所有的堅持，都會在某個時刻開花結果</item>
+        <item>願你被這個世界溫柔以待，也能溫柔以待這個世界</item>
+    </string-array>
+    <string name="player_text_alignment">播放頁文字對齊</string>
+    <string name="default_open_tab">預設開啟標籤</string>
+    <string name="songs_tab_order">歌曲頁標籤順序</string>
+    <string name="songs_tab_order_hint">調整曲庫、歌單等標籤的顯示順序</string>
+    <string name="reset_default_order">恢復預設順序</string>
+    <string name="grid_cell_size">網格大小</string>
+    <string name="grid_small">小</string>
+    <string name="grid_medium">中</string>
+    <string name="grid_large">大</string>
+    <string name="text_align_start">居左</string>
+    <string name="text_align_center">居中</string>
+    <string name="text_align_end">居右</string>
+    <string name="default_search_source">搜尋來源</string>
+    <string name="default_recommended_source">推薦來源</string>
+    <string name="default_ranking_source">榜單來源</string>
+    <string name="default_category_source">分類來源</string>
+    <string name="hide_explicit">隱藏成人內容</string>
+    <string name="clear_all_downloads">清除所有下載</string>
+    <string name="clear_queue">清空列表</string>
+    <string name="max_cache_size">最大快取大小</string>
+    <string name="today">今天</string>
+    <string name="yesterday">昨天</string>
+    <string name="most_played_songs">最常播放歌曲</string>
+    <string name="most_played_artists">最常播放歌手</string>
+    <string name="playlists_count_fmt">%1$d 個歌單</string>
+    <string name="info">資訊</string>
+    <string name="ok_btn">確定</string>
+    <string name="field_song_name">歌名</string>
+    <string name="field_album">專輯</string>
+    <string name="field_duration">時長</string>
+    <string name="field_bitrate">位元速率</string>
+    <string name="field_format">格式</string>
+    <string name="field_sample_rate">取樣率</string>
+    <string name="field_channels">聲道</string>
+    <string name="field_source">來源</string>
+    <string name="field_song_id">歌曲ID</string>
+    <string name="field_liked">已收藏</string>
+    <string name="field_yes">是</string>
+    <string name="field_no">否</string>
+    <string name="field_play_time">累計播放</string>
+    <string name="field_added">新增日期</string>
+    <string name="field_download">下載狀態</string>
+    <string name="field_dl_none">未下載</string>
+    <string name="field_dl_doing">下載中</string>
+    <string name="field_dl_done">已下載</string>
+    <string name="field_unknown">未知</string>
+    <string name="enable_lyrics">開啟歌詞</string>
+    <string name="kuwo_use_bodian">使用波點取流</string>
+    <string name="kuwo_use_bodian_sub">酷我官方介面取不到播放地址時，改用波點簽名地址兜底</string>
+    <string name="section_lyrics">歌詞</string>
+    <string name="download_all">全部下載</string>
+    <string name="download_all_started">開始下載全部歌曲…</string>
+    <string name="download_all_done_fmt">全部下載完成 (%1$d/%2$d)</string>
+    <string name="download_filename_pattern">下載檔名模式</string>
+    <string name="download_filename_hint">可用變數：$artists $song $album $format</string>
+    <string name="save">儲存</string>
+    <string name="custom_download_path_title">使用自定義下載路徑</string>
+    <string name="custom_download_path_subtitle">啟用後可以將音樂下載到指定目錄，需要儲存許可權</string>
+    <string name="storage_permission_hint">點選授予應用儲存許可權，否則將使用應用專屬儲存空間作為備選</string>
+    <string name="fallback_download_path">備選下載路徑</string>
+    <string name="fallback_download_path_text">如果自定義路徑無效，將使用：/storage/emulated/0/Android/data/%1$s/files/Music</string>
+    <string name="bytes_used_fmt">%1$s 已用</string>
+    <string name="cache_used_fmt">%1$s / %2$d GB 已用</string>
+    <string name="image_cache_used_fmt">%1$s / %2$d MB 已用</string>
+</resources>

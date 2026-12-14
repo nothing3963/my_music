@@ -1,0 +1,121 @@
+package com.github.nothing3963.music.playback
+
+import androidx.media3.common.MediaItem
+import com.github.nothing3963.music.models.SongItem
+import com.github.nothing3963.music.models.Source
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * In-memory cache of resolved stream URLs. Never persisted: play URLs are
+ * signed and expire, so only the stable per-source ids live in the database
+ * (see `Song.sourceIds` / `source_song`). Keyed by source raw id + quality so
+ * a URL prefetched for one source/quality is reused by playback of the same
+ * source/quality.
+ */
+object StreamCache {
+    private data class Entry(val url: String, val expiresAt: Long)
+
+    /** Conservative lifetime: the shortest-lived source URL (NetEase weapi) lasts ~20 min. */
+    private const val TTL_MS = 10 * 60_000L
+    private const val MAX_ENTRIES = 256
+
+    private val entries = object : LinkedHashMap<String, Entry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    private fun key(source: Source, rawId: String, quality: String?): String =
+        "${source.name}:$rawId|${quality.orEmpty()}"
+
+    @Synchronized
+    fun get(source: Source, rawId: String, quality: String?): String? {
+        val k = key(source, rawId, quality)
+        val e = entries[k] ?: return null
+        if (e.expiresAt <= System.currentTimeMillis()) {
+            entries.remove(k)
+            return null
+        }
+        return e.url
+    }
+
+    @Synchronized
+    fun put(source: Source, rawId: String, quality: String?, url: String) {
+        if (url.isBlank()) return
+        entries[key(source, rawId, quality)] = Entry(url, System.currentTimeMillis() + TTL_MS)
+    }
+
+    @Synchronized
+    fun clear() = entries.clear()
+}
+
+/**
+ * Background stream prefetch: warms [StreamCache] for the songs about to play
+ * (queue set, playlist save, next-item transition). Bounded to
+ * [MAX_CONCURRENT] parallel resolves and deduplicated per media id, so
+ * overlapping calls never duplicate work.
+ */
+object StreamPrefetcher {
+    private const val MAX_CONCURRENT = 2
+    private const val DEFAULT_DEPTH = 4
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gate = Semaphore(MAX_CONCURRENT)
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+
+    /** Prefetches up to [limit] playable network songs of [items] starting at [fromIndex]. */
+    fun prefetchSongs(items: List<SongItem>, fromIndex: Int = 0, limit: Int = DEFAULT_DEPTH) {
+        items.drop(fromIndex).asSequence()
+            .filter { it.source != Source.LOCAL }
+            .filterNot { StreamResolver.isBlacklisted(it) }
+            .take(limit)
+            .forEach { item ->
+                enqueue(
+                    item.mediaId(),
+                    item.title,
+                    item.artists.joinToString(", ") { it.name }.ifBlank { item.artistText },
+                    item.album?.title
+                )
+            }
+    }
+
+    /** Prefetches up to [limit] queue items starting at index [fromIndex]. */
+    fun prefetchMedia(items: List<MediaItem>, fromIndex: Int = 0, limit: Int = DEFAULT_DEPTH) {
+        items.drop(fromIndex).take(limit).forEach { item ->
+            enqueue(
+                item.mediaId,
+                item.mediaMetadata.title?.toString(),
+                item.mediaMetadata.artist?.toString(),
+                item.mediaMetadata.albumTitle?.toString()
+            )
+        }
+    }
+
+    /** Prefetches the queue items right after the current one (the next songs to play). */
+    fun prefetchNext(player: androidx.media3.common.Player, depth: Int = DEFAULT_DEPTH) {
+        val from = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
+        val end = (from + depth).coerceAtMost(player.mediaItemCount)
+        if (from >= end) return
+        prefetchMedia((from until end).mapNotNull { player.getMediaItemAt(it) })
+    }
+
+    private fun enqueue(mediaId: String, title: String?, artist: String?, album: String?) {
+        if (mediaId.isBlank() || !inFlight.add(mediaId)) return
+        scope.launch {
+            try {
+                gate.withPermit { StreamResolver.resolve(mediaId, title, artist, album) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Prefetch is best-effort; playback retries the full chain on demand.
+            } finally {
+                inFlight.remove(mediaId)
+            }
+        }
+    }
+}

@@ -1,0 +1,492 @@
+package com.github.nothing3963.music.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.session.MediaController
+import coil3.compose.AsyncImage
+import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.models.PlaylistInfo
+import com.github.nothing3963.music.models.SongItem
+import com.github.nothing3963.music.models.Source
+import com.github.nothing3963.music.network.ALL_SOURCES
+import com.github.nothing3963.music.network.Capability
+import com.github.nothing3963.music.network.DEFAULT_CATEGORIES_ENABLED_SOURCES
+import com.github.nothing3963.music.network.DEFAULT_RANKINGS_ENABLED_SOURCES
+import com.github.nothing3963.music.network.RECOMMENDATION_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.formatSources
+import com.github.nothing3963.music.network.parseSourceSet
+import com.github.nothing3963.music.utils.Prefs
+import com.github.nothing3963.music.vm.AppViewModel
+import com.github.nothing3963.music.vm.recommendedPlaylists
+import com.github.nothing3963.music.vm.sourceCapabilities
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import timber.log.Timber
+
+@Composable
+fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> Unit, onPlayList: (List<SongItem>, Int) -> Unit, controller: MediaController?, pageMemory: PageSelectionMemory? = null) {
+    var reload by remember { mutableIntStateOf(0) }
+    val ctx = LocalContext.current
+    val gridSize by Prefs.flow(ctx, Settings.GridCellSize, "MEDIUM").collectAsState(initial = "MEDIUM")
+    val gridColumns = gridColumnsFor(gridSize)
+    val autoLoadMore by Prefs.flow(ctx, Settings.AutoLoadMore, true).collectAsState(initial = true)
+    val scope = rememberCoroutineScope()
+    // 推荐歌单音源: "..." 菜单切换（能力 RECOMMENDED + 设置开关双门）；无可选源时隐藏菜单。
+    val recEnabledRaw by Prefs.flow(ctx, Settings.SourceRecommendationsEnabled, formatSources(RECOMMENDATION_CAPABLE_SOURCES)).collectAsState(initial = formatSources(RECOMMENDATION_CAPABLE_SOURCES))
+    val globalEnabledRaw by Prefs.flow(ctx, Settings.SourceGlobalEnabled, formatSources(ALL_SOURCES.toSet())).collectAsState(initial = formatSources(ALL_SOURCES.toSet()))
+    val sourcesMasterOn by Prefs.flow(ctx, Settings.SourcesMasterEnabled, true).collectAsState(initial = true)
+    val effectiveGlobal = if (sourcesMasterOn) parseSourceSet(globalEnabledRaw, ALL_SOURCES.toSet()) else emptySet()
+    val recEnabled = parseSourceSet(recEnabledRaw, RECOMMENDATION_CAPABLE_SOURCES)
+        .intersect(effectiveGlobal)
+    val recSources = remember(recEnabled) {
+        ALL_SOURCES.filter { Capability.RECOMMENDED in vm.sourceCapabilities(it) && it in recEnabled }
+    }
+    val allSourceLabels = sourceLabels()
+    // 选中源写入偏好（与搜索源同一模式），设置页可改、重启后保留。
+    val prefRecSource by Prefs.flow(ctx, Settings.RecommendedSource, "").collectAsState(initial = "")
+    var recSourceState by remember(prefRecSource) { mutableStateOf<Source?>(runCatching { Source.valueOf(prefRecSource) }.getOrNull()) }
+    val selectedRecSource = recSourceState
+    val recSource: Source? = if (selectedRecSource != null && selectedRecSource in recSources) {
+        selectedRecSource
+    } else {
+        recSources.firstOrNull()
+    }
+    // 榜单 / 分类歌单 音源（独立于推荐歌单，各页签自带 SourcePicker）:
+    val rankingsEnabledRaw by Prefs.flow(ctx, Settings.SourceRankingsEnabled, formatSources(DEFAULT_RANKINGS_ENABLED_SOURCES)).collectAsState(initial = formatSources(DEFAULT_RANKINGS_ENABLED_SOURCES))
+    val categoriesEnabledRaw by Prefs.flow(ctx, Settings.SourceCategoriesEnabled, formatSources(DEFAULT_CATEGORIES_ENABLED_SOURCES)).collectAsState(initial = formatSources(DEFAULT_CATEGORIES_ENABLED_SOURCES))
+    val rankingsOn = parseSourceSet(rankingsEnabledRaw, DEFAULT_RANKINGS_ENABLED_SOURCES)
+        .intersect(effectiveGlobal)
+    val categoriesOn = parseSourceSet(categoriesEnabledRaw, DEFAULT_CATEGORIES_ENABLED_SOURCES)
+        .intersect(effectiveGlobal)
+    val rankingSources = remember(rankingsOn) {
+        ALL_SOURCES.filter { Capability.RANKINGS in vm.sourceCapabilities(it) && it in rankingsOn }
+    }
+    val categorySources = remember(categoriesOn) {
+        ALL_SOURCES.filter { Capability.CATEGORIES in vm.sourceCapabilities(it) && it in categoriesOn }
+    }
+    val prefRankingSource by Prefs.flow(ctx, Settings.RankingSource, "").collectAsState(initial = "")
+    val prefCategorySource by Prefs.flow(ctx, Settings.CategorySource, "").collectAsState(initial = "")
+    var rankingSourceState by remember(prefRankingSource) { mutableStateOf<Source?>(runCatching { Source.valueOf(prefRankingSource) }.getOrNull()) }
+    var categorySourceState by remember(prefCategorySource) { mutableStateOf<Source?>(runCatching { Source.valueOf(prefCategorySource) }.getOrNull()) }
+    val rankingSource: Source? = if (rankingSourceState != null && rankingSourceState in rankingSources) rankingSourceState else rankingSources.firstOrNull()
+    val categorySource: Source? = if (categorySourceState != null && categorySourceState in categorySources) categorySourceState else categorySources.firstOrNull()
+    // 页签选中的分页在内存中保留（切底部页签重组后不丢失）。
+    val localHomePage = rememberSaveable { mutableIntStateOf(0) }
+    var homePage by (pageMemory?.homePage ?: localHomePage)
+    // 0 推荐歌单 / 1 分类榜单 / 2 分类歌单；当前页签无可用音源时回落到首个可用页签。
+    val effectiveHomePage = when {
+        homePage == 0 && recSources.isEmpty() -> if (rankingSources.isNotEmpty()) 1 else 2
+        homePage == 1 && rankingSources.isEmpty() -> if (categorySources.isNotEmpty()) 2 else 0
+        homePage == 2 && categorySources.isEmpty() -> if (rankingSources.isNotEmpty()) 1 else 0
+        else -> homePage
+    }
+    // 推荐歌单: 最新/最热 toggle + paging (pn=1, rn=99 per page).
+    val localOrder = remember { mutableStateOf("new") }
+    var order by (pageMemory?.recommendedOrder ?: localOrder)
+    var recItems by remember { mutableStateOf<List<PlaylistInfo>?>(null) }
+    var recPage by remember(order, reload, recSource) { mutableIntStateOf(1) }
+    var recHasMore by remember(order, reload, recSource) { mutableStateOf(true) }
+    var recLoading by remember(order, reload, recSource) { mutableStateOf(false) }
+    LaunchedEffect(order, reload, recSource) {
+        val src = recSource
+        if (src == null) {
+            recItems = emptyList()
+            recLoading = false
+        } else {
+            recLoading = true
+            try {
+                val fresh = vm.recommendedPlaylists(src, 1, order)
+                recItems = fresh
+                recPage = 1
+                recHasMore = fresh.size >= 99
+                if (order == "new" && fresh.isNotEmpty()) withContext(Dispatchers.IO) { saveHomeCache(ctx, recommended = fresh) }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                Timber.e(e, "recommended failed")
+                if (recItems == null) recItems = emptyList()
+            }
+            recLoading = false
+        }
+    }
+    fun loadMoreRec() {
+        val src = recSource ?: return
+        if (recLoading || !recHasMore) return
+        recLoading = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                val more = vm.recommendedPlaylists(src, recPage + 1, order)
+                withContext(Dispatchers.Main) {
+                    if (more.isEmpty()) recHasMore = false
+                    else {
+                        recPage++
+                        recItems = (recItems ?: emptyList()) + more
+                        if (more.size < 99) recHasMore = false
+                    }
+                    recLoading = false
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { recLoading = false; recHasMore = false }
+            }
+        }
+    }
+    val homeTabs = listOfNotNull(
+        0.takeIf { recSources.isNotEmpty() }?.let { 0 to stringResource(com.github.nothing3963.music.R.string.home_recommended_tab) },
+        1.takeIf { rankingSources.isNotEmpty() }?.let { 1 to stringResource(com.github.nothing3963.music.R.string.home_rankings_tab) },
+        2.takeIf { categorySources.isNotEmpty() }?.let { 2 to stringResource(com.github.nothing3963.music.R.string.home_categories_tab) }
+    )
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item { SearchBarPill { onOpen(Route.SearchPage) } }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PillTabBar(
+                    tabs = homeTabs.map { (page, label) -> page.toString() to label },
+                    selectedKey = effectiveHomePage.toString(),
+                    tabIcons = mapOf(
+                        "0" to Icons.Filled.AutoAwesome,
+                        "1" to Icons.Filled.Leaderboard,
+                        "2" to Icons.Filled.Category
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) { key -> homePage = key.toInt() }
+                when (effectiveHomePage) {
+                    0 -> if (recSource != null && recSources.size > 1) {
+                        SourcePicker(
+                            source = recSource.name,
+                            labels = recSources.map { it.name to (allSourceLabels.firstOrNull { s -> s.first == it.name }?.second ?: it.name) },
+                            showSourceName = false
+                        ) { v ->
+                            recSourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RecommendedSource, v) }
+                        }
+                    }
+                    1 -> if (rankingSource != null && rankingSources.size > 1) {
+                        SourcePicker(
+                            source = rankingSource.name,
+                            labels = rankingSources.map { it.name to (allSourceLabels.firstOrNull { s -> s.first == it.name }?.second ?: it.name) },
+                            showSourceName = false
+                        ) { v ->
+                            rankingSourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RankingSource, v) }
+                        }
+                    }
+                    2 -> if (categorySource != null && categorySources.size > 1) {
+                        SourcePicker(
+                            source = categorySource.name,
+                            labels = categorySources.map { it.name to (allSourceLabels.firstOrNull { s -> s.first == it.name }?.second ?: it.name) },
+                            showSourceName = false
+                        ) { v ->
+                            categorySourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.CategorySource, v) }
+                        }
+                    }
+                }
+            }
+        }
+        when (effectiveHomePage) {
+            1 -> {
+                val src = rankingSource
+                if (src != null) item { RankingContent(vm, src, true, gridColumns, onOpen) }
+                else item {
+                    Text(
+                        stringResource(com.github.nothing3963.music.R.string.categories_all_off_hint),
+                        Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            2 -> {
+                val src = categorySource
+                if (src != null) item { CategoryContent(vm, src, true, gridColumns, onOpen, pageMemory) }
+                else item {
+                    Text(
+                        stringResource(com.github.nothing3963.music.R.string.categories_all_off_hint),
+                        Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            else -> {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(com.github.nothing3963.music.R.string.recommended_playlists), style = MaterialTheme.typography.titleLarge)
+                        }
+                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Row(Modifier.padding(3.dp)) {
+                                listOf("new" to stringResource(com.github.nothing3963.music.R.string.newest), "hot" to stringResource(com.github.nothing3963.music.R.string.hottest)).forEach { (ord, label) ->
+                                    val sel = order == ord
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(50))
+                                            .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                            .clickable { order = ord }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(label, color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val recs = recItems
+                if (recs == null) {
+                    item { Text("加载中…", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall) }
+                } else if (recs.isEmpty()) {
+                    item {
+                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("推荐歌单加载失败", Modifier.weight(1f))
+                            TextButton(onClick = { reload++ }) { Text(stringResource(com.github.nothing3963.music.R.string.retry)) }
+                        }
+                    }
+                } else {
+                    val chunks = recs.chunked(gridColumns)
+                    itemsIndexed(chunks) { ci, chunk ->
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            chunk.forEach { p ->
+                                PlaylistGridCard(p, Modifier.weight(1f)) {
+                                    onOpen(
+                                        Route.SourcePlaylist(p.source, p.id, p.title)
+                                    )
+                                }
+                            }
+                            repeat(gridColumns - chunk.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                        if (ci == chunks.lastIndex) {
+                            LaunchedEffect(recs.size, autoLoadMore) { if (autoLoadMore && recHasMore && !recLoading) loadMoreRec() }
+                        }
+                    }
+                    if (!autoLoadMore && recHasMore && !recLoading) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { loadMoreRec() }) { Text(stringResource(com.github.nothing3963.music.R.string.load_more)) }
+                            }
+                        }
+                    }
+                    if (recLoading) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ShortcutCard(icon: ImageVector, label: String, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(modifier.clip(RoundedCornerShape(16.dp)).background(bg).clickable { onClick() }) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(26.dp))
+        Text(label, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
+    }
+}
+
+
+@Composable
+internal fun PlaylistSearchRow(p: PlaylistInfo, onOpen: (Route) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable {
+            onOpen(Route.SourcePlaylist(p.source, p.id, p.title))
+        }.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AsyncImage(model = p.thumbnailUrl, contentDescription = null, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentScale = ContentScale.Crop)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            val sub = listOfNotNull(p.author, if (p.songCount > 0) stringResource(com.github.nothing3963.music.R.string.song_count_unit, p.songCount) else null).joinToString(" • ")
+            if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun sourceLabels(): List<Pair<String, String>> = listOf(
+    "KUWO" to stringResource(com.github.nothing3963.music.R.string.src_kuwo), "YOUTUBE" to "YouTube", "KUGOU" to stringResource(com.github.nothing3963.music.R.string.src_kugou), "QQ" to "QQ", "NETEASE" to stringResource(com.github.nothing3963.music.R.string.src_netease)
+)
+
+/** Localized label of a stored source name (e.g. Playlist.originSource), null when blank/unknown. */
+@Composable
+internal fun sourceLabelOf(name: String?): String? {
+    if (name.isNullOrBlank()) return null
+    return sourceLabels().firstOrNull { it.first == name }?.second ?: name
+}
+
+/** "..." menu to switch source (instead of a flat chip row); source name shown only when showSourceName. */
+@Composable
+internal fun SourcePicker(source: String, labels: List<Pair<String, String>>? = null, showSourceName: Boolean = true, onSelect: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val effLabels = labels ?: sourceLabels()
+    Box {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showSourceName) {
+                Text(effLabels.firstOrNull { it.first == source }?.second ?: source, style = MaterialTheme.typography.bodyMedium)
+            }
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(com.github.nothing3963.music.R.string.switch_source)) }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            effLabels.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { onSelect(value); menu = false },
+                    leadingIcon = { if (source == value) Icon(Icons.Filled.Check, null) }
+                )
+            }
+        }
+    }
+}
+
+data class HomeCache(
+    val rankings: List<PlaylistInfo> = emptyList(),
+    val recommended: List<PlaylistInfo> = emptyList()
+)
+
+internal fun homeCacheFile(ctx: android.content.Context) = java.io.File(ctx.filesDir, "home_cache.json")
+
+internal fun loadHomeCache(ctx: android.content.Context): HomeCache? {
+    return try {
+        val f = homeCacheFile(ctx)
+        if (!f.exists()) return null
+        val root = org.json.JSONObject(f.readText())
+        fun songs(key: String): List<SongItem> {
+            val arr = root.optJSONArray(key) ?: return emptyList()
+            val out = mutableListOf<SongItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isBlank()) continue
+                out.add(
+                    SongItem(
+                        id = id,
+                        title = o.optString("title"),
+                        duration = o.optLong("duration", -1L),
+                        artists = com.github.nothing3963.music.db.artistRefsFrom(o.optString("artist")),
+                        album = o.optString("album").takeIf { it.isNotBlank() }?.let {
+                            com.github.nothing3963.music.models.AlbumRef(null, it)
+                        },
+                        thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() },
+                        source = try {
+                            com.github.nothing3963.music.models.Source.valueOf(o.optString("source", "YOUTUBE"))
+                        } catch (e: Exception) { com.github.nothing3963.music.models.Source.YOUTUBE },
+                        artistText = com.github.nothing3963.music.db.normalizeArtistText(o.optString("artist")).takeIf { it.isNotBlank() }
+                    )
+                )
+            }
+            return out
+        }
+        fun playlists(key: String): List<PlaylistInfo> {
+            val arr = root.optJSONArray(key) ?: return emptyList()
+            val out = mutableListOf<PlaylistInfo>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isBlank()) continue
+                out.add(
+                    PlaylistInfo(
+                        id = id,
+                        title = o.optString("title"),
+                        author = o.optString("author").takeIf { it.isNotBlank() },
+                        thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() },
+                        songCount = o.optInt("count", 0),
+                        source = try {
+                            Source.valueOf(o.optString("source", "KUWO"))
+                        } catch (e: Exception) { Source.KUWO }
+                    )
+                )
+            }
+            return out
+        }
+        HomeCache(playlists("rankings"), playlists("recommended"))
+            .takeIf { it.rankings.isNotEmpty() || it.recommended.isNotEmpty() }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+internal fun saveHomeCache(
+    ctx: android.content.Context,
+    rankings: List<PlaylistInfo>? = null,
+    recommended: List<PlaylistInfo>? = null
+) {
+    try {
+        val existing = loadHomeCache(ctx)
+        val root = org.json.JSONObject()
+        fun playlistsJson(list: List<PlaylistInfo>): org.json.JSONArray {
+            val arr = org.json.JSONArray()
+            list.forEach { pl ->
+                val o = org.json.JSONObject()
+                o.put("id", pl.id)
+                o.put("title", pl.title)
+                o.put("author", pl.author ?: "")
+                o.put("thumb", pl.thumbnailUrl ?: "")
+                o.put("count", pl.songCount)
+                o.put("source", pl.source.name)
+                arr.put(o)
+            }
+            return arr
+        }
+        root.put("rankings", playlistsJson(rankings ?: existing?.rankings ?: emptyList()))
+        root.put("recommended", playlistsJson(recommended ?: existing?.recommended ?: emptyList()))
+        homeCacheFile(ctx).writeText(root.toString())
+    } catch (e: Exception) {
+        // cache write is best-effort
+    }
+}

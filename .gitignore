@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+.kotlin/
+.idea/
+.omx/
+.acl-recovery/
+.gradle-user/
+build/
+app/build/
+local.properties
+*.apk
+*.*~origin
+!gradle/wrapper/gradle-wrapper.jar
+gradle/gradle-daemon-jvm.properties
+captures/
+.externalNativeBuild/
+.cxx/

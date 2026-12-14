@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Music</string>
+    <string name="now_playing">Play</string>
+    <string name="queue_title">Now Playing</string>
+    <string name="sort_by_name">Sort by name</string>
+    <string name="sort_az">A-Z</string>
+    <string name="sort_za">Z-A</string>
+    <string name="sort_ascending">Ascending</string>
+    <string name="sort_descending">Descending</string>
+    <string name="play_count_fmt">%1$d plays</string>
+    <string name="stats_range_week_1">Week</string>
+    <string name="stats_range_month_1">Month</string>
+    <string name="stats_range_months_3">Quarter</string>
+    <string name="stats_range_months_6">Half year</string>
+    <string name="stats_empty">No playback record yet</string>
+    <string name="search_history_hint">Search history</string>
+    <string name="local_search_hint">Search title / artist / album</string>
+    <string name="filter">Filter</string>
+    <string name="fetch_all_songs">Fetch all songs</string>
+    <string name="filter_hint">Type a keyword to filter</string>
+    <string name="history_empty_text">No history yet</string>
+    <string name="shuffle_play">Shuffle play</string>
+    <string name="view_song_info">View song info</string>
+    <string name="delete_song_title">Delete song</string>
+    <string name="delete_song_confirm_body">This cannot be undone. Delete this file?</string>
+    <string name="close">Close</string>
+    <string name="field_title">Title</string>
+    <string name="field_artist">Artist</string>
+    <string name="field_file_size">File size</string>
+    <string name="field_file_path">File path</string>
+    <string name="delete_failed">Delete failed</string>
+    <string name="add_artist_blacklist">Add to blacklist</string>
+    <string name="artist_blacklist">Artist blacklist</string>
+    <string name="artist_blacklist_empty">Blacklist is empty</string>
+    <string name="remove_from_blacklist">Remove from blacklist</string>
+    <string name="local_scan_section">Local file scanning</string>
+    <string name="local_min_size_title">Local audio minimum size</string>
+    <string name="local_min_size_subtitle">Local files smaller than this are hidden from the local list</string>
+    <string name="no_filter">No filter</string>
+    <string name="proxy_enabled">Enable proxy</string>
+    <string name="proxy_type">Proxy type</string>
+    <string name="proxy_url">Proxy address</string>
+    <string name="proxy_not_set">Not set</string>
+    <string name="local_min_duration_title">Local audio minimum duration</string>
+    <string name="local_min_duration_subtitle">Local files shorter than this are hidden from the local list</string>
+    <string name="local_duration_unit">s</string>
+    <string name="cover_style_circle">Circular artwork</string>
+    <string name="cover_style_square">Square artwork</string>
+    <string name="daily_picks">Daily Picks</string>
+    <string name="history">History</string>
+    <string name="stats">Stats</string>
+    <string name="history_and_stats">History</string>
+    <string name="local">Local</string>
+    <string name="import_label">Import</string>
+    <string name="today_plays">Today</string>
+    <string name="recommended_for_you">Recommended for You</string>
+    <string name="recommended_playlists">Recommended Playlists</string>
+    <string name="home_recommended_tab">Recommended</string>
+    <string name="home_rankings_tab">Rankings</string>
+    <string name="home_categories_tab">Categories</string>
+    <string name="guess_you_like">Guess You Like</string>
+    <string name="newest">Newest</string>
+    <string name="hottest">Hottest</string>
+    <string name="play_all">Play All</string>
+    <string name="list_actions">List Actions</string>
+    <string name="search_hint">Search music or artists</string>
+    <string name="search">Search</string>
+    <string name="songs">Songs</string>
+    <string name="artists">Artists</string>
+    <string name="playlists">Playlists</string>
+    <string name="albums">Albums</string>
+    <string name="trending_searches">Trending Searches</string>
+    <string name="no_results">No results found</string>
+    <string name="load_more">Load More</string>
+    <string name="src_kuwo">Kuwo</string>
+    <string name="src_kugou">Kugou</string>
+    <string name="src_netease">NetEase</string>
+    <string name="switch_source">Switch Source</string>
+    <string name="lyrics">Lyrics</string>
+    <string name="sleep_timer">Sleep Timer</string>
+    <string name="add_to_playlist">Add to Playlist</string>
+    <string name="more">More</string>
+    <string name="like">Like</string>
+    <string name="unlike">Unlike</string>
+    <string name="previous">Previous</string>
+    <string name="next">Next</string>
+    <string name="pause">Pause</string>
+    <string name="play">Play</string>
+    <string name="play_pause">Play/Pause</string>
+    <string name="repeat_mode">Repeat Mode</string>
+    <string name="translate_lyrics">Translate Lyrics</string>
+    <string name="nothing_playing">Nothing Playing</string>
+    <string name="add_to_library">Add to Library</string>
+    <string name="add_all_to_library">Add All to Library</string>
+    <string name="remove_from_library">Remove from library</string>
+    <string name="remove_record">Remove record</string>
+    <string name="rename_playlist">Rename playlist</string>
+    <string name="add_songs_to_playlist">Add songs</string>
+    <string name="remove_from_playlist">Remove from playlist</string>
+    <string name="search_library_hint">Search library songs</string>
+    <string name="no_songs_to_add">No more songs to add</string>
+    <string name="removed_from_library">Removed from library</string>
+    <string name="no_songs_yet">No Songs Yet</string>
+    <string name="drag_handle_hint">Drag the handle to reorder</string>
+    <string name="shuffle_order">Shuffle</string>
+    <string name="lock_queue">Lock Queue</string>
+    <string name="unlock_queue">Unlock Queue</string>
+    <string name="drag_reorder">Drag to Reorder</string>
+    <string name="menu">Menu</string>
+    <string name="play_next">Play Next</string>
+  <string name="add_to_current">Add to Play</string>
+  <string name="added_to_current">Added to Play</string>
+    <string name="already_in_queue">Already in Now Playing</string>
+    <string name="player_not_ready">Player Not Ready</string>
+    <string name="remove_from_queue">Remove from Queue</string>
+    <string name="download">Download</string>
+    <string name="downloaded">Downloaded</string>
+    <string name="download_failed">Download Failed</string>
+    <string name="save_to_local_playlist">Save to Playlist</string>
+    <string name="save_as_local_playlist">Save as Playlist</string>
+    <string name="saved_to_library">Saved to Library</string>
+    <string name="added_all_to_library_fmt">Added %1$d songs to library</string>
+    <string name="artist_name_fmt">Artist: %1$s</string>
+    <string name="saved_as_local_playlist">Saved as playlist</string>
+    <string name="sync_playlist">Sync Playlist</string>
+    <string name="sync_playlist_done_fmt">Synced, %1$d new songs added</string>
+    <string name="sync_playlist_up_to_date">Already up to date</string>
+    <string name="sync_playlist_failed">Sync failed. Check network or login.</string>
+    <string name="playlist_origin_fmt">From %1$s</string>
+    <string name="untitled_playlist">Untitled playlist</string>
+    <string name="imported_playlist">Imported playlist</string>
+    <string name="imported_playlist_id_fmt">Imported playlist %1$s</string>
+    <string name="unknown_song">Unknown song</string>
+    <string name="home_hot_search_query">latest hot songs</string>
+    <string name="download_file_exists_title">File already exists</string>
+    <string name="download_file_exists_body">%1$s already exists. Overwrite it, save with a different name, or cancel.</string>
+    <string name="overwrite_btn">Overwrite</string>
+    <string name="rename_btn">Rename</string>
+    <string name="file_name">File name</string>
+    <string name="bluetooth_artwork_section">Bluetooth cover art</string>
+    <string name="refresh_song_info">Refresh song info</string>
+    <string name="refreshing_text">Refreshing…</string>
+    <string name="refresh_btn">Refresh</string>
+    <string name="refresh_all_song_info">Refresh all</string>
+  <string name="song_info_merged">Merge</string>
+    <string name="src_local">Local</string>
+    <string name="song_info_source_unavailable">Source info unavailable</string>
+    <string name="field_file_name">File name</string>
+    <string name="field_track">Track</string>
+    <string name="field_year">Year</string>
+    <string name="field_album_artist">Album artist</string>
+    <string name="field_album_songs">Album songs</string>
+    <string name="field_album_desc">Description</string>
+    <string name="refreshed_all_fmt">%1$d/%2$d songs refreshed</string>
+    <string name="song_info_refreshed">Song info refreshed</string>
+    <string name="song_info_refresh_failed">Refresh failed</string>
+    <string name="bluetooth_artwork_enabled">Bluetooth cover transfer</string>
+    <string name="bluetooth_artwork_enabled_desc">When off, cars receive title/artist only, no cover art</string>
+    <string name="bluetooth_artwork_size">Cover size</string>
+    <string name="bluetooth_artwork_format">Transfer format</string>
+    <string name="sleep_minutes_fmt">%1$d minutes</string>
+    <string name="sleep_stop_after_fmt">Playback will stop in %1$d minutes</string>
+    <string name="sleep_cancelled">Sleep timer cancelled</string>
+    <string name="done_btn">Done</string>
+    <string name="reset_btn">Reset</string>
+    <string name="tempo_speed_fmt">Speed %1$sx</string>
+    <string name="tempo_pitch_fmt">Pitch %1$s</string>
+    <string name="eq_system_unsupported">System equalizer is not supported on this device</string>
+    <string name="quality_ultra">320kbps and above</string>
+    <string name="quality_below_fmt">%1$s or lower</string>
+    <string name="quality_unlimited">Unlimited</string>
+    <string name="default_quality_fmt">Default (%1$s)</string>
+    <string name="toggle_view">Toggle view</string>
+    <string name="master_switch">Master switch</string>
+    <string name="delete">Delete</string>
+    <string name="create">Create</string>
+    <string name="cancel">Cancel</string>
+    <string name="retry">Retry</string>
+    <string name="clear">Clear</string>
+    <string name="back">Back</string>
+    <string name="sort">Sort</string>
+    <string name="fail_artist_songs">Failed to Load Artist Songs</string>
+    <string name="fail_album">Failed to Load Album</string>
+    <string name="fail_playlist">Failed to Load Playlist</string>
+    <string name="fail_ranking">Failed to Load Chart</string>
+  <string name="playlist_details">Playlist Details</string>
+  <string name="album_details">Details</string>
+    <string name="chart">Chart</string>
+    <string name="new_playlist">New Playlist</string>
+    <string name="playlist_name">Playlist Name</string>
+    <string name="no_local_playlists">No playlists yet. Create one first.</string>
+    <string name="open">Open</string>
+    <string name="local_songs">Local Songs</string>
+    <string name="songs_i_like">My Favorite Songs</string>
+    <string name="downloaded_songs">Downloaded Songs</string>
+    <string name="play_history">Play History</string>
+    <string name="library_songs">Library Songs</string>
+    <string name="sources">Sources</string>
+    <string name="sources_master_switch">Master source switch</string>
+    <string name="sources_master_switch_sub">Turn off all source features at once (search / rankings / categories / recommendations / playback); individual source settings are kept</string>
+    <string name="enable_search">Enable Search</string>
+    <string name="enable_quality_retry">Retry at lower quality</string>
+    <string name="enable_charts">Enable Charts</string>
+    <string name="enable_categories">Enable Categories</string>
+    <string name="categories_all_off_hint">Rankings and categories are off for every source. Re-enable them in Settings.</string>
+    <string name="enable_recommendations">Enable Recommendations</string>
+    <string name="section_backup">Data Backup</string>
+    <string name="backup_export">Export Backup</string>
+    <string name="backup_export_sub">Export config and the songs/playlists database as a ZIP file</string>
+    <string name="backup_import">Import Backup</string>
+    <string name="backup_import_sub">Restore from a backup ZIP; current data will be replaced</string>
+    <string name="backup_import_select_note">Choose what to import. Selected items are replaced by the backup; unselected items stay as they are. Downloaded audio files are not part of the backup.</string>
+    <string name="backup_content_settings">Settings</string>
+    <string name="backup_content_songs">Songs</string>
+    <string name="backup_content_artists">Artists</string>
+    <string name="backup_content_albums">Albums</string>
+    <string name="backup_content_playlists">Playlists</string>
+    <string name="backup_content_favorites">Favorites</string>
+    <string name="backup_content_play_history">Play history</string>
+    <string name="backup_content_search_history">Search history</string>
+    <string name="backup_content_downloads">Download records</string>
+    <string name="backup_working">Working…</string>
+    <string name="backup_export_ok">Backup exported</string>
+    <string name="backup_import_ok">Backup imported</string>
+    <string name="backup_failed_fmt">Failed: %1$s</string>
+    <string name="section_library_maintenance">Library Maintenance</string>
+    <string name="rebuild_library_title">Rebuild Library</string>
+    <string name="rebuild_library_sub">Fix song, artist and album info, rebuild their links, and recalculate album song counts and durations</string>
+    <string name="rebuild_library_confirm_title">Rebuild library database?</string>
+    <string name="rebuild_library_confirm_body">Rebuilds artists, albums and their links from the songs and per-source records already stored, and fills in missing song details. Playlists, favourites, play history and local audio files are not affected.</string>
+    <string name="rebuild_library_working">Rebuilding library database…</string>
+    <string name="rebuild_library_ok_fmt">Rebuilt: %1$d songs, %2$d artists, %3$d albums</string>
+    <string name="rebuild_library_action">Rebuild</string>
+    <string name="enable_candidate">Enable Candidate</string>
+    <string name="listening_quality">Listening Quality</string>
+    <string name="download_quality">Download Quality</string>
+    <string name="default_listen_quality">Default Listening Quality</string>
+    <string name="default_download_quality">Default Download Quality</string>
+    <string name="quality_default_hint">Used when a source has no own quality</string>
+    <string name="move_up">Move Up</string>
+    <string name="move_down">Move Down</string>
+    <string name="language">Language</string>
+    <string name="privacy_title">Privacy Notice</string>
+    <string name="privacy_welcome">Welcome to Music!</string>
+    <string name="privacy_body1">To provide a better experience, we ask you to grant the following permissions:</string>
+    <string name="privacy_body2">We promise: your personal information is only used to provide and improve our services and will never be leaked to third parties.</string>
+    <string name="privacy_body3">By tapping Agree you confirm you have read and accept our Privacy Policy.</string>
+    <string name="agree_continue">Agree and Continue</string>
+    <string name="disagree">Disagree</string>
+    <string name="custom_download_path">Custom Download Path</string>
+    <string name="storage_permission_required">Storage Permission Required</string>
+    <string name="clear_downloads_confirm">Clear all downloads?</string>
+    <string name="clear_downloads_body">This will delete all downloaded song files. This cannot be undone.</string>
+    <string name="clear_listen_confirm">Clear listening history?</string>
+    <string name="clear_listen_body">This will delete all listening history.</string>
+    <string name="clear_search_confirm">Clear search history?</string>
+    <string name="clear_search_body">This will delete all search history.</string>
+    <string name="song_count_fmt">%1$d songs</string>
+    <string name="song_count_progress_fmt">Loaded %1$d / %2$d songs</string>
+    <string name="playlist_contains_fmt">Playlist contains %1$d songs</string>
+    <string name="playlist_id_fmt">Playlist ID: %1$s</string>
+    <string name="ranking_id_fmt">Chart ID: %1$s</string>
+    <string name="song_count_unit">%1$d songs</string>
+    <string name="app_icon_title">App Icon</string>
+    <string name="follow_system">Follow system</string>
+    <string name="icon_default">Default</string>
+    <string name="icon_teal">Teal</string>
+    <string name="icon_white">White</string>
+    <string-array name="default_hot_words">
+        <item>周杰伦</item>
+        <item>薛之谦</item>
+        <item>林俊杰</item>
+        <item>陈奕迅</item>
+        <item>李荣浩</item>
+        <item>邓紫棋</item>
+        <item>Taylor Swift</item>
+        <item>周深</item>
+        <item>五月天</item>
+        <item>毛不易</item>
+        <item>许嵩</item>
+        <item>张学友</item>
+        <item>李宇春</item>
+        <item>王力宏</item>
+        <item>林宥嘉</item>
+        <item>刘若英</item>
+        <item>Beyond</item>
+        <item>孙燕姿</item>
+    </string-array>
+    <string name="icon_purple">Purple</string>
+    <string name="icon_blue">Blue</string>
+    <string name="icon_cream">Cream</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_categories">Categories</string>
+    <string name="tab_profile">Profile</string>
+    <string name="tab_library">Library</string>
+    <string name="tab_liked">Favorites</string>
+    <string name="date_added">Date added</string>
+    <string name="tempo_pitch">Tempo and Pitch</string>
+    <string name="player_audio_title">Playback</string>
+    <string name="storage_title">Storage</string>
+    <string name="privacy_page">Privacy</string>
+    <string name="appearance_page">Appearance</string>
+    <string name="show_lyrics_default">Show lyrics by default</string>
+    <string name="artists_empty">Artists will show up here</string>
+    <string name="albums_empty">Albums will show up here</string>
+    <string name="liked_empty">Your favorite songs will show up here</string>
+    <string name="downloaded_empty">Downloaded songs will show up here</string>
+    <string name="history_empty">Your history will show up here</string>
+    <string name="library_empty">Library songs will show up here</string>
+    <string name="playlists_empty">Your playlists will show up here</string>
+    <string name="loading_lyrics">Loading lyrics...</string>
+    <string name="equalizer">Equalizer</string>
+    <string name="equalizer_enabled">Enable equalizer</string>
+    <string name="equalizer_custom">Custom</string>
+    <string name="preset_flat">Flat</string>
+    <string name="preset_pop">Pop</string>
+    <string name="preset_rock">Rock</string>
+    <string name="preset_jazz">Jazz</string>
+    <string name="preset_classical">Classical</string>
+    <string name="preset_system">System</string>
+    <string name="equalizer_preset">Preset</string>
+    <string name="eq_system_hint">The system equalizer controls this playback session. Adjust it in the system panel.</string>
+    <string name="equalizer_unavailable">Equalizer not available on this device</string>
+    <string name="skip_silence">Skip silence</string>
+    <string name="audio_normalization">Audio normalization</string>
+    <string name="enable_lrclib">Enable LrcLib lyrics provider</string>
+    <string name="enable_kugou_lyrics">Enable KuGou lyrics provider</string>
+    <string name="persistent_queue">Persistent queue</string>
+    <string name="persistent_queue_sub">Restore your last queue when the app starts</string>
+    <string name="auto_load_more">Auto load more songs</string>
+    <string name="auto_load_more_sub">Automatically add more songs when the end of the queue is reached, if possible</string>
+    <string name="auto_skip_next">Auto skip next on error</string>
+    <string name="stop_on_task_clear">Stop music on task clear</string>
+    <string name="section_player">PLAYER</string>
+    <string name="section_queue">QUEUE</string>
+    <string name="section_downloaded">DOWNLOADED SONGS</string>
+    <string name="section_song_cache">SONG CACHE</string>
+    <string name="section_image_cache">IMAGE CACHE</string>
+    <string name="section_listen_history">LISTEN HISTORY</string>
+    <string name="pause_listen_history">Pause listen history</string>
+    <string name="clear_listen_history">Clear listen history</string>
+    <string name="section_search_history">SEARCH HISTORY</string>
+    <string name="pause_search_history">Pause search history</string>
+    <string name="clear_search_history">Clear search history</string>
+    <string name="section_account">ACCOUNT</string>
+    <string name="cookie_login_title">Account</string>
+    <string name="cookie_login_hint">Log in in the page below, then tap Save.</string>
+    <string name="cookie_manual_hint">Paste the Cookie from a logged-in request (must include token and userid).</string>
+    <string name="cookie_web_login">Web login</string>
+    <string name="cookie_manual">Paste cookie manually</string>
+    <string name="cookie_set">Set</string>
+    <string name="cookie_unset">Not set</string>
+    <string name="qr_login">Scan QR</string>
+    <string name="qr_waiting">Waiting for scan…</string>
+    <string name="qr_scanned">Scanned, confirm in the Kugou app</string>
+    <string name="qr_expired">QR code expired</string>
+    <string name="qr_success">Logged in</string>
+    <string name="qr_failed">Failed to get QR code</string>
+    <string name="qr_refresh">Refresh QR code</string>
+    <string name="section_misc">MISC</string>
+    <string name="section_theme">THEME</string>
+    <string name="disable_screenshot">Disable screenshot</string>
+    <string name="disable_screenshot_sub">"When this option is on, screenshots and the app's view in Recents are disabled."</string>
+    <string name="enable_dynamic_theme">Enable dynamic theme</string>
+    <string name="dark_theme_title">Dark theme</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="pure_black">Pure black background</string>
+    <string name="show_profile_quote">Show quote on Profile</string>
+    <string-array name="profile_quotes">
+        <item>When the grapes ripen, all you need is a little more patience.</item>
+        <item>The wind remembers every flower’s scent; the road remembers every step you take.</item>
+        <item>Slow and steady brings you further than hurry.</item>
+        <item>The mountains may be high and the road long, but the view is boundless.</item>
+        <item>Keep your face to the sun, and there is no room for sorrow.</item>
+        <item>May you return still young at heart after sailing a thousand seas.</item>
+        <item>All good things deserve to be treated gently.</item>
+        <item>Life isn’t about waiting for the storm to pass; it’s about learning to dance in the rain.</item>
+        <item>Make your days a poem and your ordinary moments a song.</item>
+        <item>May your effort echo back to you one day.</item>
+        <item>The stars do not ask passersby; time rewards the willing.</item>
+        <item>What you love is the life you live.</item>
+        <item>A distant road still reaches its end; a hard task still gets done.</item>
+        <item>Stay passionate and journey to the mountains and seas.</item>
+        <item>Every sunrise is a fresh start.</item>
+        <item>There is no need to hurry; time has its own answers.</item>
+        <item>Give your best to what you love, and good things will find their way to you.</item>
+        <item>May your eyes hold light, your heart hold warmth, and your feet have a road to walk.</item>
+        <item>Do your best, and leave the rest to fate.</item>
+        <item>Follow your heart, even in simple shoes.</item>
+        <item>Every day not spent dancing is a day wasted.</item>
+        <item>Do good deeds and do not worry about the reward.</item>
+        <item>Even when the wind blows hard, never give up on life.</item>
+        <item>What matters is not where you stand, but which way you are heading.</item>
+        <item>Every act of persistence blossoms at its own time.</item>
+        <item>May the world be gentle with you, and may you be gentle with the world.</item>
+    </string-array>
+    <string name="player_text_alignment">Player text alignment</string>
+    <string name="default_open_tab">Default open tab</string>
+    <string name="songs_tab_order">Songs tab order</string>
+    <string name="songs_tab_order_hint">Adjust the order of tabs such as Library and Playlists</string>
+    <string name="reset_default_order">Reset default order</string>
+    <string name="grid_cell_size">Grid cell size</string>
+    <string name="grid_small">Small</string>
+    <string name="grid_medium">Medium</string>
+    <string name="grid_large">Large</string>
+    <string name="text_align_start">Left</string>
+    <string name="text_align_center">Center</string>
+    <string name="text_align_end">Right</string>
+    <string name="default_search_source">Search source</string>
+    <string name="default_recommended_source">Recommended source</string>
+    <string name="default_ranking_source">Ranking source</string>
+    <string name="default_category_source">Category source</string>
+    <string name="hide_explicit">Hide explicit content</string>
+    <string name="clear_all_downloads">Clear all downloads</string>
+    <string name="clear_queue">Clear list</string>
+    <string name="max_cache_size">Max cache size</string>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+    <string name="most_played_songs">Most played songs</string>
+    <string name="most_played_artists">Most played artists</string>
+    <string name="playlists_count_fmt">%1$d playlists</string>
+    <string name="info">Info</string>
+    <string name="ok_btn">OK</string>
+    <string name="field_song_name">Title</string>
+    <string name="field_album">Album</string>
+    <string name="field_duration">Duration</string>
+    <string name="field_bitrate">Bitrate</string>
+    <string name="field_format">Format</string>
+    <string name="field_sample_rate">Sample Rate</string>
+    <string name="field_channels">Channels</string>
+    <string name="field_source">Source</string>
+    <string name="field_song_id">Song ID</string>
+    <string name="field_liked">Favorited</string>
+    <string name="field_yes">Yes</string>
+    <string name="field_no">No</string>
+    <string name="field_play_time">Total Play Time</string>
+    <string name="field_added">Date Added</string>
+    <string name="field_download">Download Status</string>
+    <string name="field_dl_none">Not downloaded</string>
+    <string name="field_dl_doing">Downloading</string>
+    <string name="field_dl_done">Downloaded</string>
+    <string name="field_unknown">Unknown</string>
+    <string name="enable_lyrics">Enable Lyrics</string>
+    <string name="kuwo_use_bodian">Use Bodian for playback URLs</string>
+    <string name="kuwo_use_bodian_sub">Fall back to Bodian\'s signed audio URL when Kuwo\'s own API returns no playback address</string>
+    <string name="section_lyrics">Lyrics</string>
+    <string name="download_all">Download All</string>
+    <string name="download_all_started">Downloading all songs…</string>
+    <string name="download_all_done_fmt">All downloads finished (%1$d/%2$d)</string>
+    <string name="download_filename_pattern">Download Filename Pattern</string>
+    <string name="download_filename_hint">Variables: $artists $song $album $format</string>
+    <string name="save">Save</string>
+    <string name="custom_download_path_title">Use Custom Download Path</string>
+    <string name="custom_download_path_subtitle">When enabled, music downloads to your chosen directory (storage permission required)</string>
+    <string name="storage_permission_hint">Tap to grant storage permission, otherwise app-specific storage is used as fallback</string>
+    <string name="fallback_download_path">Fallback Download Path</string>
+    <string name="fallback_download_path_text">If the custom path is invalid, this is used: /storage/emulated/0/Android/data/%1$s/files/Music</string>
+    <string name="bytes_used_fmt">%1$s used</string>
+    <string name="cache_used_fmt">%1$s / %2$d GB used</string>
+    <string name="image_cache_used_fmt">%1$s / %2$d MB used</string>
+</resources>

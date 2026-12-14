@@ -1,0 +1,1103 @@
+package com.github.nothing3963.music.ui
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FormatAlignCenter
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.github.nothing3963.music.applyAppIconAlias
+import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.models.Source
+import com.github.nothing3963.music.network.ALL_SOURCES
+import com.github.nothing3963.music.network.Capability
+import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
+import com.github.nothing3963.music.network.LYRICS_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.RECOMMENDATION_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.SOURCE_QUALITY_OPTIONS
+import com.github.nothing3963.music.network.defaultQualityFor
+import com.github.nothing3963.music.network.formatQualityMap
+import com.github.nothing3963.music.network.formatSources
+import com.github.nothing3963.music.network.parseQualityMap
+import com.github.nothing3963.music.network.parseSourceOrder
+import com.github.nothing3963.music.network.parseSourceSet
+import com.github.nothing3963.music.playback.EqualizerManager
+import com.github.nothing3963.music.playback.MusicService
+import com.github.nothing3963.music.utils.BackupManager
+import com.github.nothing3963.music.utils.Prefs
+import com.github.nothing3963.music.vm.AppViewModel
+import com.github.nothing3963.music.vm.cacheSizeBytes
+import com.github.nothing3963.music.vm.clearDownloads
+import com.github.nothing3963.music.vm.clearListenHistory
+import com.github.nothing3963.music.vm.clearSearchHistory
+import com.github.nothing3963.music.vm.downloadedSizeBytes
+import com.github.nothing3963.music.vm.refreshSourceConfig
+import com.github.nothing3963.music.vm.songSource
+import com.github.nothing3963.music.vm.sourceCapabilities
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun SettingsScaffoldPage(title: String, onBack: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        OrigTopBar(title, onBack)
+        LazyColumn(Modifier.fillMaxSize()) { content() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    when (page) {
+        "player" -> SettingsScaffoldPage(stringResource(com.github.nothing3963.music.R.string.player_audio_title), onBack) {
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_player)) }
+            item {
+                val ultraStr = stringResource(com.github.nothing3963.music.R.string.quality_ultra)
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.default_listen_quality), stringResource(com.github.nothing3963.music.R.string.quality_default_hint), Settings.AudioQuality, "HIGH",
+                    listOf("LOW", "MEDIUM", "HIGH", "ULTRA"), Icons.Filled.MusicNote,
+                    labelMapper = { v ->
+                        when (v) {
+                            "LOW" -> "128kbps"
+                            "MEDIUM" -> "192kbps"
+                            "ULTRA" -> ultraStr
+                            else -> "320kbps"
+                        }
+                    })
+            }
+            item {
+                val ultraStr = stringResource(com.github.nothing3963.music.R.string.quality_ultra)
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.default_download_quality), stringResource(com.github.nothing3963.music.R.string.quality_default_hint), Settings.DownloadAudioQuality, "HIGH",
+                    listOf("LOW", "MEDIUM", "HIGH", "ULTRA"), Icons.Filled.MusicNote,
+                    labelMapper = { v ->
+                        when (v) {
+                            "LOW" -> "128kbps"
+                            "MEDIUM" -> "192kbps"
+                            "ULTRA" -> ultraStr
+                            else -> "320kbps"
+                        }
+                    })
+            }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.skip_silence), null, Settings.SkipSilence, false, Icons.Filled.FastForward, onChanged = { MusicService.instance?.applySkipSilence() }) }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.bluetooth_artwork_section)) }
+            item {
+                BoolSetting(
+                    stringResource(com.github.nothing3963.music.R.string.bluetooth_artwork_enabled),
+                    stringResource(com.github.nothing3963.music.R.string.bluetooth_artwork_enabled_desc),
+                    Settings.BluetoothArtworkEnabled, true, Icons.Filled.Bluetooth
+                )
+            }
+            item {
+                ChoiceSetting(
+                    stringResource(com.github.nothing3963.music.R.string.bluetooth_artwork_size), null,
+                    Settings.BluetoothArtworkSize, "200",
+                    listOf("160", "200", "256", "512"), Icons.Filled.Image,
+                    labelMapper = { v -> "$v × $v" }
+                )
+            }
+            item {
+                ChoiceSetting(
+                    stringResource(com.github.nothing3963.music.R.string.bluetooth_artwork_format), null,
+                    Settings.BluetoothArtworkFormat, "JPEG",
+                    listOf("JPEG", "PNG"), Icons.Filled.MusicNote,
+                    labelMapper = { v -> if (v == "PNG") "PNG" else "JPEG" }
+                )
+            }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.local_scan_section)) }
+            item {
+                val noFilterStr = stringResource(com.github.nothing3963.music.R.string.no_filter)
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.local_min_size_title), stringResource(com.github.nothing3963.music.R.string.local_min_size_subtitle), Settings.LocalMinAudioSizeMb, "1",
+                    listOf("0", "1", "2", "5", "10"), Icons.Filled.Folder,
+                    labelMapper = { v -> if (v == "0") noFilterStr else "$v MB" })
+            }
+            item {
+                val noFilterStr = stringResource(com.github.nothing3963.music.R.string.no_filter)
+                val secUnit = stringResource(com.github.nothing3963.music.R.string.local_duration_unit)
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.local_min_duration_title), stringResource(com.github.nothing3963.music.R.string.local_min_duration_subtitle), Settings.LocalMinDurationSec, "30",
+                    listOf("0", "15", "30", "60"), Icons.Filled.Timer,
+                    labelMapper = { v -> if (v == "0") noFilterStr else "$v $secUnit" })
+            }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.proxy_enabled), null, Settings.ProxyEnabled, false, Icons.Filled.VpnKey, onChanged = { MusicService.instance?.applyProxyNow() }) }
+            item {
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.proxy_type), null, Settings.ProxyType, "HTTP",
+                    listOf("HTTP", "SOCKS"), Icons.Filled.List,
+                    onChanged = { MusicService.instance?.applyProxyNow() })
+            }
+            item {
+                var showProxyDialog by remember { mutableStateOf(false) }
+                var proxyDraft by remember { mutableStateOf("") }
+                val proxyUrlValue by Prefs.flow(ctx, Settings.ProxyUrl, "").collectAsState(initial = "")
+                Row(
+                    Modifier.fillMaxWidth().clickable { proxyDraft = proxyUrlValue; showProxyDialog = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Link, null, Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(com.github.nothing3963.music.R.string.proxy_url))
+                        Text(
+                            proxyUrlValue.ifBlank { stringResource(com.github.nothing3963.music.R.string.proxy_not_set) },
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (showProxyDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showProxyDialog = false },
+                        title = { Text(stringResource(com.github.nothing3963.music.R.string.proxy_url)) },
+                        text = { OutlinedTextField(value = proxyDraft, onValueChange = { proxyDraft = it }, label = { Text("host:port") }, singleLine = true) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    Prefs.write(ctx, Settings.ProxyUrl, proxyDraft.trim())
+                                    MusicService.instance?.applyProxyNow()
+                                }
+                                showProxyDialog = false
+                            }) { Text(stringResource(com.github.nothing3963.music.R.string.save)) }
+                        },
+                        dismissButton = { TextButton(onClick = { showProxyDialog = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+                    )
+                }
+            }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_lyrics)) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.enable_lrclib), null, Settings.EnableLrcLib, true, Icons.Filled.Subtitles) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.show_lyrics_default), null, Settings.ShowLyrics, false, Icons.Filled.Subtitles) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.translate_lyrics), null, Settings.TranslateLyrics, false, Icons.Filled.Translate) }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_queue)) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.persistent_queue), stringResource(com.github.nothing3963.music.R.string.persistent_queue_sub), Settings.PersistentQueue, true, Icons.Filled.QueueMusic) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.auto_load_more), stringResource(com.github.nothing3963.music.R.string.auto_load_more_sub), Settings.AutoLoadMore, true, Icons.Filled.PlaylistAdd) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.auto_skip_next), null, Settings.AutoSkipNextOnError, false, Icons.Filled.SkipNext) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.stop_on_task_clear), null, Settings.StopMusicOnTaskClear, false, Icons.Filled.Stop, onChanged = { MusicService.instance?.refreshStopOnTaskClear() }) }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+        "storage" -> {
+            var downloadPath by remember { mutableStateOf("") }
+            var showPathDialog by remember { mutableStateOf(false) }
+            var reloadSize by remember { mutableIntStateOf(0) }
+            var showClearConfirm by remember { mutableStateOf(false) }
+            var backupBusy by remember { mutableStateOf(false) }
+            var backupMsg by remember { mutableStateOf<String?>(null) }
+            var showImportConfirm by remember { mutableStateOf(false) }
+            var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
+            val backupExportOk = stringResource(com.github.nothing3963.music.R.string.backup_export_ok)
+            val backupImportOk = stringResource(com.github.nothing3963.music.R.string.backup_import_ok)
+            val backupFailedFmt = stringResource(com.github.nothing3963.music.R.string.backup_failed_fmt)
+            val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+                if (uri != null) {
+                    backupBusy = true
+                    scope.launch(Dispatchers.IO) {
+                        val result = runCatching { BackupManager.exportTo(ctx, uri) }
+                        withContext(Dispatchers.Main) {
+                            backupBusy = false
+                            backupMsg = result.fold(
+                                onSuccess = { backupExportOk },
+                                onFailure = { String.format(backupFailedFmt, it.message ?: it.javaClass.simpleName) }
+                            )
+                        }
+                    }
+                }
+            }
+            val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) {
+                    pendingImportUri = uri
+                    showImportConfirm = true
+                }
+            }
+            val dlSize by produceState(0L, reloadSize) { value = try { vm.downloadedSizeBytes() } catch (e: Exception) { 0L } }
+            val cacheUsed by produceState(0L, reloadSize) { value = try { vm.cacheSizeBytes() } catch (e: Exception) { 0L } }
+            val useCustom by Prefs.flow(ctx, Settings.UseCustomDownloadPath, false).collectAsState(initial = false)
+            val customPath by Prefs.flow(ctx, Settings.CustomDownloadPath, "/storage/emulated/0/Music/").collectAsState(initial = "/storage/emulated/0/Music/")
+            val maxSong by Prefs.flow(ctx, Settings.MaxSongCacheSize, 1024).collectAsState(initial = 1024)
+            val maxImg by Prefs.flow(ctx, Settings.MaxImageCacheSize, 512).collectAsState(initial = 512)
+            val customWritable by produceState(false, customPath) {
+                value = try {
+                    val f = java.io.File(customPath)
+                    f.mkdirs(); f.canWrite()
+                } catch (e: Exception) { false }
+            }
+            SettingsScaffoldPage(stringResource(com.github.nothing3963.music.R.string.storage_title), onBack) {
+                item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_downloaded)) }
+                item { Text(stringResource(com.github.nothing3963.music.R.string.bytes_used_fmt, fmtBytesHelp(dlSize)), Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+                item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.custom_download_path_title), stringResource(com.github.nothing3963.music.R.string.custom_download_path_subtitle), Settings.UseCustomDownloadPath, false, Icons.Filled.List) }
+                if (useCustom && !customWritable) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                try {
+                                    ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}")))
+                                } catch (e: Exception) { }
+                            }.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Warning, null, Modifier.size(24.dp))
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(com.github.nothing3963.music.R.string.storage_permission_required), color = MaterialTheme.colorScheme.error)
+                                Text(stringResource(com.github.nothing3963.music.R.string.storage_permission_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { downloadPath = customPath; showPathDialog = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.List, null, Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(com.github.nothing3963.music.R.string.custom_download_path))
+                            Text(customPath, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                item {
+                    val pattern by Prefs.flow(ctx, Settings.DownloadFileNamePattern, "\$artists - \$song.\$format").collectAsState(initial = "\$artists - \$song.\$format")
+                    var showPatternDialog by remember { mutableStateOf(false) }
+                    var patternDraft by remember(pattern) { mutableStateOf(pattern) }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { patternDraft = pattern; showPatternDialog = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.List, null, Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(com.github.nothing3963.music.R.string.download_filename_pattern))
+                            Text(pattern, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (showPatternDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showPatternDialog = false },
+                            title = { Text(stringResource(com.github.nothing3963.music.R.string.download_filename_pattern)) },
+                            text = {
+                                Column {
+                                    OutlinedTextField(value = patternDraft, onValueChange = { patternDraft = it }, label = { Text(stringResource(com.github.nothing3963.music.R.string.download_filename_pattern)) }, singleLine = true)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(stringResource(com.github.nothing3963.music.R.string.download_filename_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.DownloadFileNamePattern, patternDraft) }
+                                    showPatternDialog = false
+                                }) { Text(stringResource(com.github.nothing3963.music.R.string.save)) }
+                            },
+                            dismissButton = { TextButton(onClick = { showPatternDialog = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+                        )
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.Top) {
+                        Icon(Icons.Filled.Info, null, Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(com.github.nothing3963.music.R.string.fallback_download_path))
+                            Text(
+                                stringResource(com.github.nothing3963.music.R.string.fallback_download_path_text, ctx.packageName),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showClearConfirm = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(com.github.nothing3963.music.R.string.clear_all_downloads), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_song_cache)) }
+                item {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Slider(
+                            value = maxSong.toFloat(),
+                            onValueChange = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.MaxSongCacheSize, it.toInt()) } },
+                            onValueChangeFinished = { MusicService.instance?.applySongCacheSizeMb(maxSong) },
+                            valueRange = 128f..4096f
+                        )
+                        Text(stringResource(com.github.nothing3963.music.R.string.cache_used_fmt, fmtBytesHelp(cacheUsed), maxSong / 1024))
+                        Spacer(Modifier.height(10.dp))
+                        Text(stringResource(com.github.nothing3963.music.R.string.max_cache_size), style = MaterialTheme.typography.bodyLarge)
+                        Text("${maxSong / 1024} GB", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                item {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("图片缓存 ${maxImg} MB")
+                        Slider(value = maxImg.toFloat(), onValueChange = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.MaxImageCacheSize, it.toInt()) } }, valueRange = 64f..2048f)
+                    }
+                }
+                item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_backup)) }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !backupBusy) {
+                            exportLauncher.launch("mymusic-backup-${java.time.LocalDate.now()}.zip")
+                        }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Backup, null, Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(com.github.nothing3963.music.R.string.backup_export))
+                            Text(stringResource(com.github.nothing3963.music.R.string.backup_export_sub), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !backupBusy) {
+                            importLauncher.launch(arrayOf("application/zip"))
+                        }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Restore, null, Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(com.github.nothing3963.music.R.string.backup_import))
+                            Text(stringResource(com.github.nothing3963.music.R.string.backup_import_sub), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (backupBusy) {
+                    item {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(stringResource(com.github.nothing3963.music.R.string.backup_working))
+                        }
+                    }
+                }
+                backupMsg?.let { msg ->
+                    item {
+                        Text(msg, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+            if (showPathDialog) {
+                AlertDialog(
+                    onDismissRequest = { showPathDialog = false },
+                    title = { Text(stringResource(com.github.nothing3963.music.R.string.custom_download_path)) },
+                    text = { OutlinedTextField(value = downloadPath, onValueChange = { downloadPath = it }, label = { Text("路径") }, singleLine = true) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.CustomDownloadPath, downloadPath) }
+                            showPathDialog = false
+                        }) { Text("保存") }
+                    },
+                    dismissButton = { TextButton(onClick = { showPathDialog = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+                )
+            }
+            if (showClearConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showClearConfirm = false },
+                    title = { Text(stringResource(com.github.nothing3963.music.R.string.clear_downloads_confirm)) },
+                    text = { Text(stringResource(com.github.nothing3963.music.R.string.clear_downloads_body)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showClearConfirm = false
+                            scope.launch(Dispatchers.IO) { vm.clearDownloads() }
+                            reloadSize++
+                        }) { Text(stringResource(com.github.nothing3963.music.R.string.clear)) }
+                    },
+                    dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+                )
+            }
+            if (showImportConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showImportConfirm = false },
+                    title = { Text(stringResource(com.github.nothing3963.music.R.string.backup_import)) },
+                    text = { Text(stringResource(com.github.nothing3963.music.R.string.backup_import_confirm_body)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showImportConfirm = false
+                            val uri = pendingImportUri
+                            pendingImportUri = null
+                            if (uri != null) {
+                                backupBusy = true
+                                scope.launch(Dispatchers.IO) {
+                                    val result = runCatching { BackupManager.importFrom(ctx, uri) }
+                                    withContext(Dispatchers.Main) {
+                                        backupBusy = false
+                                        backupMsg = result.fold(
+                                            onSuccess = {
+                                                vm.refreshSourceConfig()
+                                                EqualizerManager.load(ctx)
+                                                reloadSize++
+                                                backupImportOk
+                                            },
+                                            onFailure = { String.format(backupFailedFmt, it.message ?: it.javaClass.simpleName) }
+                                        )
+                                    }
+                                }
+                            }
+                        }) { Text(stringResource(com.github.nothing3963.music.R.string.backup_import)) }
+                    },
+                    dismissButton = { TextButton(onClick = { showImportConfirm = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+                )
+            }
+        }
+        "privacy" -> {
+            var confirmClearListen by remember { mutableStateOf(false) }
+            var confirmClearSearch by remember { mutableStateOf(false) }
+            SettingsScaffoldPage(stringResource(com.github.nothing3963.music.R.string.privacy_page), onBack) {
+                item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_listen_history)) }
+                item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.pause_listen_history), null, Settings.PauseListenHistory, false, Icons.Filled.History) }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { confirmClearListen = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.History, null, Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Text(stringResource(com.github.nothing3963.music.R.string.clear_listen_history))
+                    }
+                }
+                item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_search_history)) }
+                item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.pause_search_history), null, Settings.PauseSearchHistory, false, Icons.Filled.SearchOff) }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { confirmClearSearch = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.List, null, Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Text(stringResource(com.github.nothing3963.music.R.string.clear_search_history))
+                    }
+                }
+                item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_misc)) }
+                item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.disable_screenshot), stringResource(com.github.nothing3963.music.R.string.disable_screenshot_sub), Settings.DisableScreenshot, false, Icons.Filled.Screenshot) }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+            if (confirmClearListen) {
+                AlertDialog(
+                    onDismissRequest = { confirmClearListen = false },
+                    title = { Text(stringResource(com.github.nothing3963.music.R.string.clear_listen_confirm)) },
+                    text = { Text(stringResource(com.github.nothing3963.music.R.string.clear_listen_body)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmClearListen = false
+                            scope.launch(Dispatchers.IO) { vm.clearListenHistory() }
+                        }) { Text(stringResource(com.github.nothing3963.music.R.string.clear)) }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmClearListen = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+                )
+            }
+            if (confirmClearSearch) {
+                AlertDialog(
+                    onDismissRequest = { confirmClearSearch = false },
+                    title = { Text(stringResource(com.github.nothing3963.music.R.string.clear_search_confirm)) },
+                    text = { Text(stringResource(com.github.nothing3963.music.R.string.clear_search_body)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmClearSearch = false
+                            scope.launch(Dispatchers.IO) { vm.clearSearchHistory() }
+                        }) { Text(stringResource(com.github.nothing3963.music.R.string.clear)) }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmClearSearch = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+                )
+            }
+        }
+        "sources" -> {
+            val all = ALL_SOURCES.toSet()
+            val searchRaw by Prefs.flow(ctx, Settings.SourceSearchEnabled, formatSources(all)).collectAsState(initial = formatSources(all))
+            val rankingsRaw by Prefs.flow(ctx, Settings.SourceRankingsEnabled, formatSources(setOf(Source.KUWO))).collectAsState(initial = formatSources(setOf(Source.KUWO)))
+            val candOrderRaw by Prefs.flow(ctx, Settings.SourceCandidateOrder, formatSources(DEFAULT_CANDIDATE_ORDER)).collectAsState(initial = formatSources(DEFAULT_CANDIDATE_ORDER))
+            val listenRaw by Prefs.flow(ctx, Settings.SourceListenQualities, "").collectAsState(initial = "")
+            val downloadRaw by Prefs.flow(ctx, Settings.SourceDownloadQualities, "").collectAsState(initial = "")
+            val listenGlobal by Prefs.flow(ctx, Settings.AudioQuality, "HIGH").collectAsState(initial = "HIGH")
+            val downloadGlobal by Prefs.flow(ctx, Settings.DownloadAudioQuality, "HIGH").collectAsState(initial = "HIGH")
+            val globalRaw by Prefs.flow(ctx, Settings.SourceGlobalEnabled, formatSources(all)).collectAsState(initial = formatSources(all))
+            val lyricsRaw by Prefs.flow(ctx, Settings.SourceLyricsEnabled, formatSources(LYRICS_CAPABLE_SOURCES)).collectAsState(initial = formatSources(LYRICS_CAPABLE_SOURCES))
+            val recommendationsRaw by Prefs.flow(ctx, Settings.SourceRecommendationsEnabled, formatSources(RECOMMENDATION_CAPABLE_SOURCES)).collectAsState(initial = formatSources(RECOMMENDATION_CAPABLE_SOURCES))
+            val explicitHiddenRaw by Prefs.flow(ctx, Settings.SourceHideExplicitEnabled, formatSources(emptySet())).collectAsState(initial = formatSources(emptySet()))
+            val accountName by Prefs.flow(ctx, Settings.AccountName, "").collectAsState(initial = "")
+            val accountEmail by Prefs.flow(ctx, Settings.AccountEmail, "").collectAsState(initial = "")
+            val visitor by Prefs.flow(ctx, Settings.VisitorData, "").collectAsState(initial = "")
+            val searchEnabled = parseSourceSet(searchRaw, all)
+            val rankingsEnabled = parseSourceSet(rankingsRaw, setOf(Source.KUWO))
+            val candOrder = parseSourceOrder(candOrderRaw)
+            val globalEnabled = parseSourceSet(globalRaw, all)
+            val lyricsEnabled = parseSourceSet(lyricsRaw, LYRICS_CAPABLE_SOURCES)
+            val recommendationsEnabled = parseSourceSet(recommendationsRaw, RECOMMENDATION_CAPABLE_SOURCES)
+            val explicitHiddenEnabled = parseSourceSet(explicitHiddenRaw, emptySet())
+            val listenStored = parseQualityMap(listenRaw)
+            val downloadStored = parseQualityMap(downloadRaw)
+            val allLabels = sourceLabels()
+            fun srcLabel(s: Source) = allLabels.firstOrNull { it.first == s.name }?.second ?: s.name
+            fun qualityLabel(s: Source, v: String) =
+                SOURCE_QUALITY_OPTIONS[s]?.firstOrNull { it.first.equals(v, ignoreCase = true) }?.second ?: v
+            fun setSearch(newSet: Set<Source>) {
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceSearchEnabled, formatSources(newSet))
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setRankings(newSet: Set<Source>) {
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceRankingsEnabled, formatSources(newSet))
+                    // Refresh cached rankings so toggling takes effect on return.
+                    saveHomeCache(ctx, rankings = emptyList())
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setOrder(newOrder: List<Source>) {
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceCandidateOrder, formatSources(newOrder))
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setLyrics(newSet: Set<Source>) {
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceLyricsEnabled, formatSources(newSet))
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setRecommendations(newSet: Set<Source>) {
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceRecommendationsEnabled, formatSources(newSet))
+                    // Refresh cached home recommendations from the previous source set.
+                    saveHomeCache(ctx, yt = emptyList(), recommended = emptyList())
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setHideExplicit(newSet: Set<Source>) {
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceHideExplicitEnabled, formatSources(newSet))
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setGlobal(newSet: Set<Source>) {
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceGlobalEnabled, formatSources(newSet))
+                    // Global off also disables that source's recommendations/rankings.
+                    saveHomeCache(ctx, yt = emptyList(), rankings = emptyList(), recommended = emptyList())
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setListenQuality(src: Source, value: String) {
+                val m = listenStored.toMutableMap()
+                if (value.isBlank()) m.remove(src) else m[src] = value
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceListenQualities, formatQualityMap(m))
+                    vm.refreshSourceConfig()
+                }
+            }
+            fun setDownloadQuality(src: Source, value: String) {
+                val m = downloadStored.toMutableMap()
+                if (value.isBlank()) m.remove(src) else m[src] = value
+                scope.launch(Dispatchers.IO) {
+                    Prefs.write(ctx, Settings.SourceDownloadQualities, formatQualityMap(m))
+                    vm.refreshSourceConfig()
+                }
+            }
+            SettingsScaffoldPage(stringResource(com.github.nothing3963.music.R.string.sources), onBack) {
+                item {
+                    Text(
+                        "按音源单独设置：未单独指定音质时使用“播放与音频”页的默认听歌/下载音质。候选顺序即搜索列表与播放回退的先后顺序。",
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                item {
+                    val enabledSources = candOrder.filter { it in searchEnabled && it in globalEnabled }
+                    ChoiceSetting(
+                        stringResource(com.github.nothing3963.music.R.string.default_search_source), null, Settings.SearchSource, "KUWO",
+                        enabledSources.map { it.name }.ifEmpty { listOf("KUWO") },
+                        Icons.Filled.Search,
+                        labelMapper = { v -> allLabels.firstOrNull { it.first == v }?.second ?: v }
+                    )
+                }
+                candOrder.forEachIndexed { idx, src ->
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${idx + 1}. ${srcLabel(src)}",
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            IconButton(
+                                onClick = {
+                                    val l = candOrder.toMutableList()
+                                    val tmp = l[idx - 1]; l[idx - 1] = l[idx]; l[idx] = tmp
+                                    setOrder(l)
+                                },
+                                enabled = idx > 0
+                            ) { Icon(Icons.Filled.KeyboardArrowUp, stringResource(com.github.nothing3963.music.R.string.move_up)) }
+                            IconButton(
+                                onClick = {
+                                    val l = candOrder.toMutableList()
+                                    val tmp = l[idx + 1]; l[idx + 1] = l[idx]; l[idx] = tmp
+                                    setOrder(l)
+                                },
+                                enabled = idx < candOrder.lastIndex
+                            ) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(com.github.nothing3963.music.R.string.move_down)) }
+                            val masterSwitchStr = stringResource(com.github.nothing3963.music.R.string.master_switch)
+                            Switch(
+                                modifier = Modifier.semantics { contentDescription = masterSwitchStr },
+                                checked = src in globalEnabled,
+                                onCheckedChange = { on -> setGlobal(if (on) globalEnabled + src else globalEnabled - src) }
+                            )
+                        }
+                    }
+                    item {
+                        SourceSwitchRow(stringResource(com.github.nothing3963.music.R.string.enable_search), src in searchEnabled) { on ->
+                            setSearch(if (on) searchEnabled + src else searchEnabled - src)
+                        }
+                    }
+                    if (Capability.RANKINGS in vm.sourceCapabilities(src)) {
+                        item {
+                            SourceSwitchRow(stringResource(com.github.nothing3963.music.R.string.enable_charts), src in rankingsEnabled) { on ->
+                                setRankings(if (on) rankingsEnabled + src else rankingsEnabled - src)
+                            }
+                        }
+                    }
+                    if (Capability.RECOMMENDED in vm.sourceCapabilities(src)) {
+                        item {
+                            SourceSwitchRow(stringResource(com.github.nothing3963.music.R.string.enable_recommendations), src in recommendationsEnabled) { on ->
+                                setRecommendations(if (on) recommendationsEnabled + src else recommendationsEnabled - src)
+                            }
+                        }
+                    }
+                    if (Capability.EXPLICIT in vm.sourceCapabilities(src)) {
+                        item {
+                            SourceSwitchRow(stringResource(com.github.nothing3963.music.R.string.hide_explicit), src in explicitHiddenEnabled) { on ->
+                                setHideExplicit(if (on) explicitHiddenEnabled + src else explicitHiddenEnabled - src)
+                            }
+                        }
+                    }
+                    if (Capability.LYRICS in vm.sourceCapabilities(src)) {
+                        item {
+                            SourceSwitchRow(stringResource(com.github.nothing3963.music.R.string.enable_lyrics), src in lyricsEnabled) { on ->
+                                setLyrics(if (on) lyricsEnabled + src else lyricsEnabled - src)
+                            }
+                        }
+                    }
+                    item {
+                        val defaultFmt = stringResource(com.github.nothing3963.music.R.string.default_quality_fmt)
+                        val opts = listOf("" to defaultFmt.format(localizedQualityLabel(qualityLabel(src, defaultQualityFor(src, listenGlobal))))) +
+                            (SOURCE_QUALITY_OPTIONS[src] ?: emptyList())
+                        QualityChoiceRow(stringResource(com.github.nothing3963.music.R.string.listening_quality), opts, listenStored[src] ?: "") { v -> setListenQuality(src, v) }
+                    }
+                    item {
+                        val defaultFmt = stringResource(com.github.nothing3963.music.R.string.default_quality_fmt)
+                        val opts = listOf("" to defaultFmt.format(localizedQualityLabel(qualityLabel(src, defaultQualityFor(src, downloadGlobal))))) +
+                            (SOURCE_QUALITY_OPTIONS[src] ?: emptyList())
+                        QualityChoiceRow(stringResource(com.github.nothing3963.music.R.string.download_quality), opts, downloadStored[src] ?: "") { v -> setDownloadQuality(src, v) }
+                    }
+                    if (src == Source.YOUTUBE) {
+                        item {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                Text("账号: ${accountName.ifBlank { "未登录" }}", style = MaterialTheme.typography.bodyMedium)
+                                if (accountEmail.isNotBlank()) {
+                                    Text(accountEmail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    "visitorData: ${if (visitor.isNotBlank()) "已获取" else "未获取"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(onClick = {
+                                    scope.launch(Dispatchers.IO) {
+                                        Prefs.write(ctx, Settings.VisitorData, "")
+                                        com.github.nothing3963.music.playback.SourceClients.find<com.github.nothing3963.music.network.InnertubeClient>(
+                                            com.github.nothing3963.music.playback.StreamResolver.sources
+                                        ).visitorData = null
+                                    }
+                                }) { Text("清除 visitorData") }
+                            }
+                        }
+                    }
+                    vm.songSource(src).session?.takeIf { it.showInSettings }?.let { session ->
+                        item { SessionSetting(session) }
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+        else -> {
+            val followSystemLabel = stringResource(com.github.nothing3963.music.R.string.follow_system)
+            val themeDarkStr = stringResource(com.github.nothing3963.music.R.string.theme_dark)
+            val themeLightStr = stringResource(com.github.nothing3963.music.R.string.theme_light)
+            val gridSmallStr = stringResource(com.github.nothing3963.music.R.string.grid_small)
+            val gridMediumStr = stringResource(com.github.nothing3963.music.R.string.grid_medium)
+            val gridLargeStr = stringResource(com.github.nothing3963.music.R.string.grid_large)
+            val alignStartStr = stringResource(com.github.nothing3963.music.R.string.text_align_start)
+            val alignCenterStr = stringResource(com.github.nothing3963.music.R.string.text_align_center)
+            val alignEndStr = stringResource(com.github.nothing3963.music.R.string.text_align_end)
+            val tabHomeStr = stringResource(com.github.nothing3963.music.R.string.tab_home)
+            val tabSongsStr = stringResource(com.github.nothing3963.music.R.string.songs)
+            val tabNowPlayingStr = stringResource(com.github.nothing3963.music.R.string.now_playing)
+            val tabCategoriesStr = stringResource(com.github.nothing3963.music.R.string.tab_categories)
+            val tabProfileStr = stringResource(com.github.nothing3963.music.R.string.tab_profile)
+            SettingsScaffoldPage(stringResource(com.github.nothing3963.music.R.string.appearance_page), onBack) {
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_theme)) }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.enable_dynamic_theme), null, Settings.DynamicTheme, true, Icons.Filled.Palette) }
+            item {
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.dark_theme_title), null, Settings.DarkMode, "AUTO", listOf("AUTO", "ON", "OFF"), Icons.Filled.DarkMode,
+                    labelMapper = { v -> when (v) { "ON" -> themeDarkStr; "OFF" -> themeLightStr; else -> followSystemLabel } })
+            }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.pure_black), null, Settings.PureBlack, false, Icons.Filled.DarkMode) }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_player)) }
+            item {
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.player_text_alignment), null, Settings.PlayerTextAlignment, "CENTER", listOf("START", "CENTER", "END"), Icons.Filled.FormatAlignCenter,
+                    labelMapper = { v -> when (v) { "START" -> alignStartStr; "END" -> alignEndStr; else -> alignCenterStr } })
+            }
+            item { BoolSetting(stringResource(com.github.nothing3963.music.R.string.show_lyrics_default), null, Settings.ShowLyrics, false, Icons.Filled.Subtitles) }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.section_misc)) }
+            item {
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.default_open_tab), null, Settings.DefaultOpenTab, "Home",
+                    listOf("Home", "Songs", "Playlists", "Categories", "Profile"), Icons.Filled.Home,
+                    labelMapper = { v -> when (v) { "Home" -> tabHomeStr; "Songs" -> tabSongsStr; "Playlists" -> tabNowPlayingStr; "Categories" -> tabCategoriesStr; "Profile" -> tabProfileStr; else -> v } })
+            }
+            item {
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.grid_cell_size), null, Settings.GridCellSize, "MEDIUM", listOf("SMALL", "MEDIUM", "LARGE"), Icons.Filled.GridView,
+                    labelMapper = { v -> when (v) { "SMALL" -> gridSmallStr; "LARGE" -> gridLargeStr; else -> gridMediumStr } })
+            }
+            item {
+                ChoiceSetting(stringResource(com.github.nothing3963.music.R.string.language), null, Settings.Language, "",
+                    listOf("", "ZH", "EN"), Icons.Filled.Language,
+                    labelMapper = { v -> when (v) { "EN" -> "English"; "" -> followSystemLabel; else -> "中文" } })
+            }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.songs_tab_order)) }
+            item { SongsTabOrderSetting() }
+            item { SectionHeader(stringResource(com.github.nothing3963.music.R.string.app_icon_title)) }
+            item {
+                val appIcon by Prefs.flow(ctx, Settings.AppIcon, "DEFAULT").collectAsState(initial = "DEFAULT")
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    val opts = listOf(
+                        "DEFAULT" to com.github.nothing3963.music.R.drawable.icon_preview_default,
+                        "TEAL" to com.github.nothing3963.music.R.drawable.icon_preview_teal,
+                        "WHITE" to com.github.nothing3963.music.R.drawable.icon_preview_white,
+                        "PURPLE" to com.github.nothing3963.music.R.drawable.icon_preview_purple,
+                        "BLUE" to com.github.nothing3963.music.R.drawable.icon_preview_blue,
+                        "CREAM" to com.github.nothing3963.music.R.drawable.icon_preview_cream
+                    )
+                    opts.forEach { (key, resId) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
+                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.AppIcon, key) }
+                            applyAppIconAlias(ctx, key)
+                        }) {
+                            Image(painterResource(resId), null, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+                            Text(
+                                stringResource(when (key) {
+                                    "TEAL" -> com.github.nothing3963.music.R.string.icon_teal
+                                    "WHITE" -> com.github.nothing3963.music.R.string.icon_white
+                                    "PURPLE" -> com.github.nothing3963.music.R.string.icon_purple
+                                    "BLUE" -> com.github.nothing3963.music.R.string.icon_blue
+                                    "CREAM" -> com.github.nothing3963.music.R.string.icon_cream
+                                    else -> com.github.nothing3963.music.R.string.icon_default
+                                }),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            androidx.compose.material3.RadioButton(selected = appIcon == key, onClick = null)
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+/** Per-source login/session row + dialog (web login, Kugou QR, manual cookie paste, clear). */
+@Composable
+internal fun SessionSetting(session: com.github.nothing3963.music.network.SourceSession) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val cookie by remember(session) { session.observe(ctx) }.collectAsState(initial = "")
+    val label = sourceLabels().firstOrNull { it.first == session.source.name }?.second ?: session.source.name
+    var open by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var mode by remember { mutableIntStateOf(0) } // 0 = web, 1 = QR, 2 = manual
+    var qrTick by remember { mutableIntStateOf(0) }
+    var qrKey by remember { mutableStateOf<String?>(null) }
+    var qrImage by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var qrStatus by remember { mutableIntStateOf(-1) }
+    val webView = remember { arrayOfNulls<android.webkit.WebView>(1) }
+    val kugouClient = remember(session) {
+        if (session.source == Source.KUGOU) {
+            com.github.nothing3963.music.playback.SourceClients.find<com.github.nothing3963.music.network.KugouClient>(
+                com.github.nothing3963.music.playback.StreamResolver.sources
+            )
+        } else null
+    }
+
+    Row(
+        Modifier.fillMaxWidth().clickable { draft = cookie; mode = 0; open = true }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Filled.Person, null, Modifier.size(24.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(com.github.nothing3963.music.R.string.cookie_login_title))
+            Text(
+                stringResource(
+                    if (cookie.isBlank()) com.github.nothing3963.music.R.string.cookie_unset
+                    else com.github.nothing3963.music.R.string.cookie_set
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    if (open) {
+        DisposableEffect(open) {
+            onDispose {
+                webView[0]?.destroy()
+                webView[0] = null
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(com.github.nothing3963.music.R.string.cookie_login_title)) },
+            text = {
+                Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { mode = 0 }) {
+                            Text(
+                                stringResource(com.github.nothing3963.music.R.string.cookie_web_login),
+                                fontWeight = if (mode == 0) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                        if (kugouClient != null) {
+                            TextButton(onClick = { mode = 1; qrTick++ }) {
+                                Text(
+                                    stringResource(com.github.nothing3963.music.R.string.qr_login),
+                                    fontWeight = if (mode == 1) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                        TextButton(onClick = { mode = 2 }) {
+                            Text(
+                                stringResource(com.github.nothing3963.music.R.string.cookie_manual),
+                                fontWeight = if (mode == 2) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                    when (mode) {
+                        2 -> {
+                            Text(
+                                stringResource(com.github.nothing3963.music.R.string.cookie_manual_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                label = { Text("Cookie") },
+                                minLines = 3
+                            )
+                        }
+                        1 -> {
+                            if (kugouClient != null) {
+                                LaunchedEffect(qrTick) {
+                                    qrStatus = -1
+                                    qrKey = null
+                                    qrImage = null
+                                    val created = try { kugouClient.qrLoginCreate() } catch (e: Exception) { null }
+                                    qrKey = created?.key
+                                    qrImage = decodeQrImage(created?.image)
+                                    if (qrKey == null) {
+                                        qrStatus = -2
+                                        return@LaunchedEffect
+                                    }
+                                    while (true) {
+                                        delay(2000)
+                                        val key = qrKey ?: break
+                                        val st = try { kugouClient.qrLoginCheck(key) } catch (e: Exception) { null }
+                                            ?: continue
+                                        qrStatus = st.status
+                                        if (st.status == 4) {
+                                            kugouClient.qrLoginApply(ctx, st)
+                                            break
+                                        }
+                                        if (st.status == 0) break
+                                    }
+                                }
+                                Column(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    val bmp = qrImage
+                                    if (bmp != null) {
+                                        Image(bmp.asImageBitmap(), null, Modifier.size(220.dp))
+                                    } else {
+                                        CircularProgressIndicator()
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        stringResource(
+                                            when (qrStatus) {
+                                                0 -> com.github.nothing3963.music.R.string.qr_expired
+                                                2 -> com.github.nothing3963.music.R.string.qr_scanned
+                                                4 -> com.github.nothing3963.music.R.string.qr_success
+                                                -2 -> com.github.nothing3963.music.R.string.qr_failed
+                                                else -> com.github.nothing3963.music.R.string.qr_waiting
+                                            }
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    TextButton(onClick = { qrTick++ }) {
+                                        Text(stringResource(com.github.nothing3963.music.R.string.qr_refresh))
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            Text(
+                                stringResource(com.github.nothing3963.music.R.string.cookie_login_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            AndroidView(
+                                factory = { c ->
+                                    android.webkit.WebView(c).apply {
+                                        settings.javaScriptEnabled = true
+                                        settings.domStorageEnabled = true
+                                        settings.allowFileAccess = false
+                                        settings.useWideViewPort = true
+                                        settings.loadWithOverviewMode = true
+                                        settings.builtInZoomControls = true
+                                        settings.displayZoomControls = false
+                                        settings.userAgentString =
+                                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+                                        webViewClient = android.webkit.WebViewClient()
+                                        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                        webView[0] = this
+                                        loadUrl(session.loginUrl)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(360.dp)
+                            )
+                        }
+                    }
+                    TextButton(onClick = {
+                        scope.launch(Dispatchers.IO) { session.update(ctx, null) }
+                        open = false
+                    }) { Text(stringResource(com.github.nothing3963.music.R.string.clear)) }
+                }
+            },
+            confirmButton = {
+                if (mode == 1) {
+                    TextButton(onClick = { open = false }) {
+                        Text(stringResource(com.github.nothing3963.music.R.string.ok_btn))
+                    }
+                } else {
+                    TextButton(onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            if (mode == 2) session.update(ctx, draft)
+                            else session.capture(ctx)
+                        }
+                        open = false
+                    }) { Text(stringResource(com.github.nothing3963.music.R.string.save)) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { open = false }) {
+                    Text(stringResource(com.github.nothing3963.music.R.string.cancel))
+                }
+            }
+        )
+    }
+}

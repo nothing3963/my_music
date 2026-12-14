@@ -1,0 +1,14 @@
+*.iml
+.gradle/
+.kotlin/
+.idea/
+build/
+app/build/
+local.properties
+*.apk
+*.*~origin
+!gradle/wrapper/gradle-wrapper.jar
+gradle/gradle-daemon-jvm.properties
+captures/
+.externalNativeBuild/
+.cxx/

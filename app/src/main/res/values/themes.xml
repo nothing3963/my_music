@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MyMusic" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <!-- No windowSplashScreenAnimatedIcon on purpose: on Android 12+ the splash
+         icon then falls back to the launching component's icon, so it follows
+         the selected launcher alias (icon switching) automatically. -->
+</resources>

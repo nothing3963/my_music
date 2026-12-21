@@ -1,6 +1,7 @@
 package com.github.nothing3963.music.ui
 
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +44,7 @@ fun Text(
     minLines: Int = 1,
     style: TextStyle = LocalTextStyle.current
 ) {
-    androidx.compose.material3.Text(
+    Text(
         text = displayText(text),
         modifier = modifier,
         color = color,

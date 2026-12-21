@@ -1,5 +1,6 @@
 package com.github.nothing3963.music.utils
 
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -14,7 +15,7 @@ import org.junit.Test
 class BackupManagerTest {
 
     @Test fun prefsRoundTripAllTypes() {
-        val prefs: Map<androidx.datastore.preferences.core.Preferences.Key<*>, Any?> = linkedMapOf<androidx.datastore.preferences.core.Preferences.Key<*>, Any?>()
+        val prefs: Map<Preferences.Key<*>, Any?> = linkedMapOf<Preferences.Key<*>, Any?>()
             .apply {
                 put(booleanPreferencesKey("b"), true)
                 put(intPreferencesKey("i"), 42)

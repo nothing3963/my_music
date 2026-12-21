@@ -1,25 +1,24 @@
 package com.github.nothing3963.music.service
 
 import android.content.Context
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.db.MusicDatabase
 import com.github.nothing3963.music.db.isMissingAlbum
 import com.github.nothing3963.music.db.parseSourceIds
 import com.github.nothing3963.music.models.AlbumInfo
 import com.github.nothing3963.music.models.ArtistInfo
-import com.github.nothing3963.music.models.ArtistSongsPage
 import com.github.nothing3963.music.models.ArtistRef
+import com.github.nothing3963.music.models.ArtistSongsPage
 import com.github.nothing3963.music.models.PlaylistInfo
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.ALL_SOURCES
 import com.github.nothing3963.music.network.Capability
-import com.github.nothing3963.music.network.InnertubeClient
 import com.github.nothing3963.music.network.NetLog
 import com.github.nothing3963.music.network.SongSource
 import com.github.nothing3963.music.network.SourceConfig
 import com.github.nothing3963.music.network.orderedRecommendationSources
-import com.github.nothing3963.music.playback.SourceClients
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.utils.Prefs
 import kotlinx.coroutines.Dispatchers
@@ -60,22 +59,9 @@ class SourceService(
     internal suspend fun youtubeHomeFill(): List<SongItem> {
         return try {
             StreamResolver.ensureVisitorData()
-            val innertube = SourceClients.find<InnertubeClient>(StreamResolver.sources)
-            val page = innertube.parseBrowsePage(innertube.browse(browseId = null))
-            if (page.songs.isNotEmpty()) {
-                page.songs
-            } else {
-                // Home shelves now carry playlist/album cards instead of songs;
-                // open the first card and use its songs as the fallback fill.
-                val first = page.playlists.firstOrNull()
-                if (first == null) {
-                    emptyList()
-                } else {
-                    val detail = innertube.browse(browseId = first.id)
-                    innertube.parseBrowsePage(detail).songs
-                        .ifEmpty { innertube.parsePlaylistPage(detail, first.id).songs }
-                }
-            }
+            val yt = StreamResolver.sourceOrNull(Source.YOUTUBE) ?: return emptyList()
+            StreamResolver.descriptorOf(Source.YOUTUBE)
+                .homeFill(yt) ?: emptyList()
         } catch (e: Exception) {
             NetLog.log("home yt browse EXC ${e.javaClass.simpleName}: ${e.message}")
             emptyList()
@@ -94,7 +80,7 @@ class SourceService(
             NetLog.log("home fill ${source.name} ranking EXC ${e.javaClass.simpleName}: ${e.message}")
         }
         return try {
-            searchSongs(source, localizedString(com.github.nothing3963.music.R.string.home_hot_search_query, emptyArray()), 0).first
+            searchSongs(source, localizedString(R.string.home_hot_search_query, emptyArray()), 0).first
         } catch (e: Exception) {
             NetLog.log("home fill ${source.name} search EXC ${e.javaClass.simpleName}: ${e.message}")
             emptyList()
@@ -123,7 +109,7 @@ class SourceService(
             NetLog.log("home fill ranking EXC ${e.javaClass.simpleName}: ${e.message}")
         }
         return try {
-            searchSongs(Source.KUWO, localizedString(com.github.nothing3963.music.R.string.home_hot_search_query, emptyArray()), 0).first
+            searchSongs(Source.KUWO, localizedString(R.string.home_hot_search_query, emptyArray()), 0).first
         } catch (e: Exception) {
             NetLog.log("home fill search EXC ${e.javaClass.simpleName}: ${e.message}")
             emptyList()
@@ -131,7 +117,11 @@ class SourceService(
     }
 
     fun songSource(source: Source): SongSource = StreamResolver.sourceOf(source)
-    fun sourceCapabilities(source: Source) = songSource(source).capabilities
+    /** Loaded client or null when the source is unloaded (disabled). */
+    fun songSourceOrNull(source: Source): SongSource? = StreamResolver.sourceOrNull(source)
+    fun isSourceLoaded(source: Source): Boolean = StreamResolver.isSourceLoaded(source)
+    fun sourceCapabilities(source: Source): Set<Capability> =
+        StreamResolver.sourceOrNull(source)?.capabilities ?: emptySet()
 
     /** Current user source configuration (search/rankings/candidates + candidate order). */
     suspend fun sourceConfig(): SourceConfig =
@@ -144,10 +134,10 @@ class SourceService(
         return c
     }
 
-    /** Sources that support playlist import; empty when all network sources are off. */
+    /** Sources that support playlist import; empty when all network sources are off or unloaded. */
     suspend fun importableSources(): List<Source> =
         if (!sourcesMasterOn()) emptyList()
-        else ALL_SOURCES.filter { Capability.PLAYLISTS in songSource(it).capabilities }
+        else ALL_SOURCES.filter { StreamResolver.isSourceLoaded(it) && Capability.PLAYLISTS in sourceCapabilities(it) }
 
     /** Hides explicit-flagged songs for sources with that per-source switch on (only YouTube flags them). */
     internal suspend fun filterExplicit(items: List<SongItem>): List<SongItem> {
@@ -159,45 +149,59 @@ class SourceService(
 
     suspend fun searchSongs(source: Source, query: String, page: Int = 0, continuation: String? = null): Pair<List<SongItem>, String?> =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().searchEnabled) emptyList<SongItem>() to null
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().searchEnabled) emptyList<SongItem>() to null
             else {
-                val r = songSource(source).searchSongs(query, page, continuation)
+                val r = client.searchSongs(query, page, continuation)
                 filterExplicit(r.first) to r.second
             }
         }
 
     suspend fun searchArtists(source: Source, query: String, page: Int = 0): List<ArtistInfo> =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().searchEnabled) emptyList()
-            else songSource(source).searchArtists(query, page)
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().searchEnabled) emptyList()
+            else client.searchArtists(query, page)
         }
 
     suspend fun searchPlaylists(source: Source, query: String, page: Int = 0): List<PlaylistInfo> =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().searchEnabled) emptyList()
-            else songSource(source).searchPlaylists(query, page)
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().searchEnabled) emptyList()
+            else client.searchPlaylists(query, page)
         }
 
     suspend fun searchAlbums(source: Source, query: String, page: Int = 0): List<AlbumInfo> =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().searchEnabled) emptyList()
-            else songSource(source).searchAlbums(query, page)
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().searchEnabled) emptyList()
+            else client.searchAlbums(query, page)
         }
 
     suspend fun artistSongs(source: Source, id: String?, name: String, page: Int = 0): List<SongItem> =
-        withContext(Dispatchers.IO) { filterExplicit(songSource(source).artistSongs(id, name, page)) }
+        withContext(Dispatchers.IO) {
+            val client = songSourceOrNull(source) ?: return@withContext emptyList()
+            filterExplicit(client.artistSongs(id, name, page))
+        }
 
     suspend fun artistSongsPage(source: Source, id: String?, name: String, page: Int = 0, continuation: String? = null, nameHint: String? = null): ArtistSongsPage =
         withContext(Dispatchers.IO) {
-            val p = songSource(source).artistSongsPage(id, name, page, continuation, nameHint)
+            val client = songSourceOrNull(source) ?: return@withContext ArtistSongsPage(emptyList(), null)
+            val p = client.artistSongsPage(id, name, page, continuation, nameHint)
             p.copy(songs = filterExplicit(p.songs))
         }
 
     suspend fun artistDetail(source: Source, id: String?, name: String): Pair<ArtistInfo?, List<SongItem>> =
-        withContext(Dispatchers.IO) { songSource(source).artistDetail(id, name).let { it.first to filterExplicit(it.second) } }
+        withContext(Dispatchers.IO) {
+            val client = songSourceOrNull(source) ?: return@withContext (null to emptyList())
+            client.artistDetail(id, name).let { it.first to filterExplicit(it.second) }
+        }
 
     suspend fun albumDetail(source: Source, id: String, name: String): Pair<AlbumInfo?, List<SongItem>> =
-        withContext(Dispatchers.IO) { songSource(source).albumDetail(id, name).let { it.first to filterExplicit(it.second) } }
+        withContext(Dispatchers.IO) {
+            val client = songSourceOrNull(source) ?: return@withContext (null to emptyList())
+            client.albumDetail(id, name).let { it.first to filterExplicit(it.second) }
+        }
 
     /** Album info for the song-details popup: library row first, then remote detail to fill missing fields. */
     suspend fun albumInfoFor(item: SongItem): AlbumInfo? = withContext(Dispatchers.IO) {
@@ -230,7 +234,7 @@ class SourceService(
         if (needRemote && rawAlbumId != null) {
             val srcName = remoteSourceName ?: item.source.name
             val src = runCatching { Source.valueOf(srcName) }.getOrDefault(item.source)
-            remote = try { songSource(src).albumDetail(rawAlbumId, title.orEmpty()).first } catch (e: Exception) { null }
+            remote = try { songSourceOrNull(src)?.albumDetail(rawAlbumId, title.orEmpty())?.first } catch (e: Exception) { null }
         }
         val year = row?.releaseYear?.takeIf { it > 0 } ?: cached?.year ?: remote?.year ?: storedYear
         val artists = rowArtist?.let { listOf(ArtistRef(null, it)) }
@@ -254,25 +258,31 @@ class SourceService(
 
     suspend fun playlistDetail(source: Source, id: String, name: String): Pair<PlaylistInfo?, List<SongItem>> =
         withContext(Dispatchers.IO) {
-            if (!sourcesMasterOn()) null to emptyList()
-            else songSource(source).playlistDetail(id, name).let { it.first to filterExplicit(it.second) }
+            val client = songSourceOrNull(source)
+            if (client == null || !sourcesMasterOn()) null to emptyList()
+            else client.playlistDetail(id, name).let { it.first to filterExplicit(it.second) }
         }
 
     suspend fun suggestionsFor(source: Source, query: String): List<String> = try {
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().searchEnabled) emptyList()
-            else songSource(source).suggestions(query)
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().searchEnabled) emptyList()
+            else client.suggestions(query)
         }
     } catch (e: Exception) { emptyList() }
 
     suspend fun hotWords(): List<String> =
         withContext(Dispatchers.IO) {
-            if (Source.KUWO !in sourceConfig().searchEnabled) emptyList()
-            else songSource(Source.KUWO).hotWords()
+            val client = songSourceOrNull(Source.KUWO)
+            if (client == null || Source.KUWO !in sourceConfig().searchEnabled) emptyList()
+            else client.hotWords()
         }
 
     suspend fun recommendedPlaylists(source: Source, page: Int = 1, order: String = "new"): List<PlaylistInfo> =
-        withContext(Dispatchers.IO) { songSource(source).recommendedPlaylists(page, order) }
+        withContext(Dispatchers.IO) {
+            val client = songSourceOrNull(source) ?: return@withContext emptyList()
+            client.recommendedPlaylists(page, order)
+        }
 
     /**
      * Home recommended playlists from the first recommendation-enabled
@@ -281,7 +291,7 @@ class SourceService(
     suspend fun homeRecommendedPlaylists(page: Int = 1, order: String = "new"): List<PlaylistInfo> =
         withContext(Dispatchers.IO) {
             for (src in orderedRecommendationSources(sourceConfig())) {
-                if (Capability.RECOMMENDED !in songSource(src).capabilities) continue
+                if (!isSourceLoaded(src) || Capability.RECOMMENDED !in sourceCapabilities(src)) continue
                 val list = recommendedPlaylists(src, page, order)
                 // "hot" is strictly by play count (the figure shown on cards);
                 // "new" keeps server order (responses carry no timestamp to sort by).
@@ -293,33 +303,38 @@ class SourceService(
 
     suspend fun rankingList(source: Source): List<PlaylistInfo> =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().rankingsEnabled) emptyList()
-            else songSource(source).rankingList()
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().rankingsEnabled) emptyList()
+            else client.rankingList()
         }
 
     suspend fun rankingSongs(source: Source, id: String): List<SongItem> =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().rankingsEnabled) emptyList()
-            else filterExplicit(songSource(source).rankingSongs(id))
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().rankingsEnabled) emptyList()
+            else filterExplicit(client.rankingSongs(id))
         }
 
     suspend fun tagGroups(source: Source) =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().categoriesEnabled) emptyList()
-            else songSource(source).tagGroups()
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().categoriesEnabled) emptyList()
+            else client.tagGroups()
         }
 
     suspend fun categoryPlaylists(source: Source, tagId: String, page: Int = 1, size: Int = 30): List<PlaylistInfo> =
         withContext(Dispatchers.IO) {
-            if (source !in sourceConfig().categoriesEnabled) emptyList()
-            else songSource(source).categoryPlaylists(tagId, page, size)
+            val client = songSourceOrNull(source)
+            if (client == null || source !in sourceConfig().categoriesEnabled) emptyList()
+            else client.categoryPlaylists(tagId, page, size)
         }
 
     // YouTube-specific (no generic equivalent; looked up from the source registry).
     suspend fun nextQueue(videoId: String, playlistId: String? = null): List<SongItem> =
         withContext(Dispatchers.IO) {
             StreamResolver.ensureVisitorData()
-            val innertube = SourceClients.find<InnertubeClient>(StreamResolver.sources)
-            innertube.parseNextQueue(innertube.next(videoId, playlistId))
+            val yt = StreamResolver.sourceOrNull(Source.YOUTUBE) ?: return@withContext emptyList()
+            StreamResolver.descriptorOf(Source.YOUTUBE)
+                .nextQueue(yt, videoId, playlistId) ?: emptyList()
         }
 }

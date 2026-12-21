@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +66,7 @@ import com.github.nothing3963.music.network.DEFAULT_RANKINGS_ENABLED_SOURCES
 import com.github.nothing3963.music.network.RECOMMENDATION_CAPABLE_SOURCES
 import com.github.nothing3963.music.network.formatSources
 import com.github.nothing3963.music.network.parseSourceSet
+import com.github.nothing3963.music.playback.SourceClients
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.vm.recommendedPlaylists
@@ -74,6 +76,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import android.content.Context
+import com.github.nothing3963.music.R
+import com.github.nothing3963.music.models.AlbumRef
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 @Composable
 fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> Unit, onPlayList: (List<SongItem>, Int) -> Unit, controller: MediaController?, pageMemory: PageSelectionMemory? = null) {
@@ -91,9 +99,10 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
     val recEnabled = parseSourceSet(recEnabledRaw, RECOMMENDATION_CAPABLE_SOURCES)
         .intersect(effectiveGlobal)
     val recSources = remember(recEnabled) {
+        // Capabilities are empty while a source is unloaded, so a disabled
+        // source drops out here even before its pref toggle lands.
         ALL_SOURCES.filter { Capability.RECOMMENDED in vm.sourceCapabilities(it) && it in recEnabled }
     }
-    val allSourceLabels = sourceLabels()
     // 选中源写入偏好（与搜索源同一模式），设置页可改、重启后保留。
     val prefRecSource by Prefs.flow(ctx, Settings.RecommendedSource, "").collectAsState(initial = "")
     var recSourceState by remember(prefRecSource) { mutableStateOf<Source?>(runCatching { Source.valueOf(prefRecSource) }.getOrNull()) }
@@ -181,9 +190,9 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
         }
     }
     val homeTabs = listOfNotNull(
-        0.takeIf { recSources.isNotEmpty() }?.let { 0 to stringResource(com.github.nothing3963.music.R.string.home_recommended_tab) },
-        1.takeIf { rankingSources.isNotEmpty() }?.let { 1 to stringResource(com.github.nothing3963.music.R.string.home_rankings_tab) },
-        2.takeIf { categorySources.isNotEmpty() }?.let { 2 to stringResource(com.github.nothing3963.music.R.string.home_categories_tab) }
+        0.takeIf { recSources.isNotEmpty() }?.let { 0 to stringResource(R.string.home_recommended_tab) },
+        1.takeIf { rankingSources.isNotEmpty() }?.let { 1 to stringResource(R.string.home_rankings_tab) },
+        2.takeIf { categorySources.isNotEmpty() }?.let { 2 to stringResource(R.string.home_categories_tab) }
     )
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { SearchBarPill { onOpen(Route.SearchPage) } }
@@ -207,7 +216,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                     0 -> if (recSource != null && recSources.size > 1) {
                         SourcePicker(
                             source = recSource.name,
-                            labels = recSources.map { it.name to (allSourceLabels.firstOrNull { s -> s.first == it.name }?.second ?: it.name) },
+                            labels = recSources.map { it.storedId to sourceLabel(it) },
                             showSourceName = false
                         ) { v ->
                             recSourceState = runCatching { Source.valueOf(v) }.getOrNull()
@@ -217,7 +226,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                     1 -> if (rankingSource != null && rankingSources.size > 1) {
                         SourcePicker(
                             source = rankingSource.name,
-                            labels = rankingSources.map { it.name to (allSourceLabels.firstOrNull { s -> s.first == it.name }?.second ?: it.name) },
+                            labels = rankingSources.map { it.storedId to sourceLabel(it) },
                             showSourceName = false
                         ) { v ->
                             rankingSourceState = runCatching { Source.valueOf(v) }.getOrNull()
@@ -227,7 +236,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                     2 -> if (categorySource != null && categorySources.size > 1) {
                         SourcePicker(
                             source = categorySource.name,
-                            labels = categorySources.map { it.name to (allSourceLabels.firstOrNull { s -> s.first == it.name }?.second ?: it.name) },
+                            labels = categorySources.map { it.storedId to sourceLabel(it) },
                             showSourceName = false
                         ) { v ->
                             categorySourceState = runCatching { Source.valueOf(v) }.getOrNull()
@@ -243,7 +252,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                 if (src != null) item { RankingContent(vm, src, true, gridColumns, onOpen) }
                 else item {
                     Text(
-                        stringResource(com.github.nothing3963.music.R.string.categories_all_off_hint),
+                        stringResource(R.string.categories_all_off_hint),
                         Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -255,7 +264,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                 if (src != null) item { CategoryContent(vm, src, true, gridColumns, onOpen, pageMemory) }
                 else item {
                     Text(
-                        stringResource(com.github.nothing3963.music.R.string.categories_all_off_hint),
+                        stringResource(R.string.categories_all_off_hint),
                         Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -266,11 +275,11 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(stringResource(com.github.nothing3963.music.R.string.recommended_playlists), style = MaterialTheme.typography.titleLarge)
+                            Text(stringResource(R.string.recommended_playlists), style = MaterialTheme.typography.titleLarge)
                         }
                         Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
                             Row(Modifier.padding(3.dp)) {
-                                listOf("new" to stringResource(com.github.nothing3963.music.R.string.newest), "hot" to stringResource(com.github.nothing3963.music.R.string.hottest)).forEach { (ord, label) ->
+                                listOf("new" to stringResource(R.string.newest), "hot" to stringResource(R.string.hottest)).forEach { (ord, label) ->
                                     val sel = order == ord
                                     Box(
                                         Modifier.clip(RoundedCornerShape(50))
@@ -292,7 +301,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                     item {
                         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("推荐歌单加载失败", Modifier.weight(1f))
-                            TextButton(onClick = { reload++ }) { Text(stringResource(com.github.nothing3963.music.R.string.retry)) }
+                            TextButton(onClick = { reload++ }) { Text(stringResource(R.string.retry)) }
                         }
                     }
                 } else {
@@ -315,7 +324,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                     if (!autoLoadMore && recHasMore && !recLoading) {
                         item {
                             Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                                TextButton(onClick = { loadMoreRec() }) { Text(stringResource(com.github.nothing3963.music.R.string.load_more)) }
+                                TextButton(onClick = { loadMoreRec() }) { Text(stringResource(R.string.load_more)) }
                             }
                         }
                     }
@@ -351,7 +360,7 @@ internal fun PlaylistSearchRow(p: PlaylistInfo, onOpen: (Route) -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-            val sub = listOfNotNull(p.author, if (p.songCount > 0) stringResource(com.github.nothing3963.music.R.string.song_count_unit, p.songCount) else null).joinToString(" • ")
+            val sub = listOfNotNull(p.author, if (p.songCount > 0) stringResource(R.string.song_count_unit, p.songCount) else null).joinToString(" • ")
             if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Icon(Icons.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -359,15 +368,38 @@ internal fun PlaylistSearchRow(p: PlaylistInfo, onOpen: (Route) -> Unit) {
 }
 
 @Composable
-internal fun sourceLabels(): List<Pair<String, String>> = listOf(
-    "KUWO" to stringResource(com.github.nothing3963.music.R.string.src_kuwo), "YOUTUBE" to "YouTube", "KUGOU" to stringResource(com.github.nothing3963.music.R.string.src_kugou), "QQ" to "QQ", "NETEASE" to stringResource(com.github.nothing3963.music.R.string.src_netease)
-)
+internal fun sourceLabels(): List<Pair<String, String>> {
+    val tag = LocalConfiguration.current.locales[0]?.toLanguageTag()
+    return SourceClients.localizedNamePairs(tag)
+}
+
+/** Current UI language tag for plugin display-name lookup. */
+@Composable
+internal fun currentSourceTag(): String? = LocalConfiguration.current.locales[0]?.toLanguageTag()
+
+/** Localized display name of a source kind, read from its plugin descriptor. */
+@Composable
+internal fun sourceLabel(source: Source): String {
+    val tag = LocalConfiguration.current.locales[0]?.toLanguageTag()
+    return SourceClients.localizedNameOf(source.storedId, tag) ?: source.storedId
+}
 
 /** Localized label of a stored source name (e.g. Playlist.originSource), null when blank/unknown. */
 @Composable
 internal fun sourceLabelOf(name: String?): String? {
     if (name.isNullOrBlank()) return null
-    return sourceLabels().firstOrNull { it.first == name }?.second ?: name
+    val tag = LocalConfiguration.current.locales[0]?.toLanguageTag()
+    return SourceClients.localizedNameOf(name, tag) ?: name
+}
+
+/** Localized display name of a source kind for a given tag (non-composable helper). */
+internal fun sourceLabelFor(source: Source, languageTag: String?): String =
+    SourceClients.localizedNameOf(source.storedId, languageTag) ?: source.storedId
+
+/** Localized label of a stored source id for a given tag (non-composable helper). */
+internal fun sourceLabelOfFor(name: String?, languageTag: String?): String? {
+    if (name.isNullOrBlank()) return null
+    return SourceClients.localizedNameOf(name, languageTag) ?: name
 }
 
 /** "..." menu to switch source (instead of a flat chip row); source name shown only when showSourceName. */
@@ -380,7 +412,7 @@ internal fun SourcePicker(source: String, labels: List<Pair<String, String>>? = 
             if (showSourceName) {
                 Text(effLabels.firstOrNull { it.first == source }?.second ?: source, style = MaterialTheme.typography.bodyMedium)
             }
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(com.github.nothing3963.music.R.string.switch_source)) }
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.switch_source)) }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             effLabels.forEach { (value, label) ->
@@ -399,13 +431,13 @@ data class HomeCache(
     val recommended: List<PlaylistInfo> = emptyList()
 )
 
-internal fun homeCacheFile(ctx: android.content.Context) = java.io.File(ctx.filesDir, "home_cache.json")
+internal fun homeCacheFile(ctx: Context) = File(ctx.filesDir, "home_cache.json")
 
-internal fun loadHomeCache(ctx: android.content.Context): HomeCache? {
+internal fun loadHomeCache(ctx: Context): HomeCache? {
     return try {
         val f = homeCacheFile(ctx)
         if (!f.exists()) return null
-        val root = org.json.JSONObject(f.readText())
+        val root = JSONObject(f.readText())
         fun songs(key: String): List<SongItem> {
             val arr = root.optJSONArray(key) ?: return emptyList()
             val out = mutableListOf<SongItem>()
@@ -420,12 +452,12 @@ internal fun loadHomeCache(ctx: android.content.Context): HomeCache? {
                         duration = o.optLong("duration", -1L),
                         artists = com.github.nothing3963.music.db.artistRefsFrom(o.optString("artist")),
                         album = o.optString("album").takeIf { it.isNotBlank() }?.let {
-                            com.github.nothing3963.music.models.AlbumRef(null, it)
+                            AlbumRef(null, it)
                         },
                         thumbnailUrl = o.optString("thumb").takeIf { it.isNotBlank() },
                         source = try {
-                            com.github.nothing3963.music.models.Source.valueOf(o.optString("source", "YOUTUBE"))
-                        } catch (e: Exception) { com.github.nothing3963.music.models.Source.YOUTUBE },
+                            Source.valueOf(o.optString("source", "YOUTUBE"))
+                        } catch (e: Exception) { Source.YOUTUBE },
                         artistText = com.github.nothing3963.music.db.normalizeArtistText(o.optString("artist")).takeIf { it.isNotBlank() }
                     )
                 )
@@ -462,17 +494,17 @@ internal fun loadHomeCache(ctx: android.content.Context): HomeCache? {
 }
 
 internal fun saveHomeCache(
-    ctx: android.content.Context,
+    ctx: Context,
     rankings: List<PlaylistInfo>? = null,
     recommended: List<PlaylistInfo>? = null
 ) {
     try {
         val existing = loadHomeCache(ctx)
-        val root = org.json.JSONObject()
-        fun playlistsJson(list: List<PlaylistInfo>): org.json.JSONArray {
-            val arr = org.json.JSONArray()
+        val root = JSONObject()
+        fun playlistsJson(list: List<PlaylistInfo>): JSONArray {
+            val arr = JSONArray()
             list.forEach { pl ->
-                val o = org.json.JSONObject()
+                val o = JSONObject()
                 o.put("id", pl.id)
                 o.put("title", pl.title)
                 o.put("author", pl.author ?: "")

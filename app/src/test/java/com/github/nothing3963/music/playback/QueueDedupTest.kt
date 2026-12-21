@@ -7,10 +7,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.github.nothing3963.music.models.AlbumRef
 
 class QueueDedupTest {
     private fun song(id: String, source: Source, title: String = "Song", artist: String = "Artist", album: String? = "Album") =
-        SongItem(id = id, title = title, artists = listOf(ArtistRef(null, artist)), album = com.github.nothing3963.music.models.AlbumRef(null, album), source = source)
+        SongItem(id = id, title = title, artists = listOf(ArtistRef(null, artist)), album = AlbumRef(null, album), source = source)
 
     @Test fun sameMediaIdAlreadyInQueue() {
         val item = song("1", Source.YOUTUBE)

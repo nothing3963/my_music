@@ -2,7 +2,7 @@ package com.github.nothing3963.music.utils
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import com.luhuiguo.chinese.Converter
 import java.util.Locale
@@ -59,11 +59,11 @@ object ChineseLocaleText {
     fun orEmpty(text: String?, locale: Locale): String = convert(text, locale) ?: ""
 }
 
-/** Remember-free helper: current locale from the localized CompositionLocal context. */
+/** Remember-free helper: current locale from the localized [LocalConfiguration]. */
 @Composable
 @ReadOnlyComposable
 fun displayText(text: String?): String =
-    ChineseLocaleText.orEmpty(text, LocalContext.current.resources.configuration.locales[0])
+    ChineseLocaleText.orEmpty(text, LocalConfiguration.current.locales[0])
 
 /** Convert a whole list for chained display, keeping nulls as empty strings. */
 @Composable

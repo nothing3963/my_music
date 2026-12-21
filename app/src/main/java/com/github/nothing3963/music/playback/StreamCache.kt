@@ -1,8 +1,11 @@
 package com.github.nothing3963.music.playback
 
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
+import com.github.nothing3963.music.playback.StreamPrefetcher.MAX_CONCURRENT
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +51,19 @@ object StreamCache {
     fun put(source: Source, rawId: String, quality: String?, url: String) {
         if (url.isBlank()) return
         entries[key(source, rawId, quality)] = Entry(url, System.currentTimeMillis() + TTL_MS)
+    }
+
+    /**
+     * Drops every cached URL belonging to one source (its client was
+     * unloaded); other sources keep their warmed URLs.
+     */
+    @Synchronized
+    fun clearSource(source: Source) {
+        val prefix = "${source.name}:"
+        val it = entries.keys.iterator()
+        while (it.hasNext()) {
+            if (it.next().startsWith(prefix)) it.remove()
+        }
     }
 
     @Synchronized
@@ -96,12 +112,17 @@ object StreamPrefetcher {
         }
     }
 
-    /** Prefetches the queue items right after the current one (the next songs to play). */
-    fun prefetchNext(player: androidx.media3.common.Player, depth: Int = DEFAULT_DEPTH) {
-        val from = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
-        val end = (from + depth).coerceAtMost(player.mediaItemCount)
-        if (from >= end) return
-        prefetchMedia((from until end).mapNotNull { player.getMediaItemAt(it) })
+    /** Prefetches the next playable queue items after the current one, skipping parked (source-off) songs. */
+    fun prefetchNext(player: Player, depth: Int = DEFAULT_DEPTH) {
+        val picked = mutableListOf<MediaItem>()
+        var idx = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
+        while (idx < player.mediaItemCount && picked.size < depth) {
+            player.getMediaItemAt(idx)?.let { mi ->
+                if (QueueView.isPlayable(mi.mediaId, StreamResolver.globalEnabled)) picked.add(mi)
+            }
+            idx++
+        }
+        if (picked.isNotEmpty()) prefetchMedia(picked)
     }
 
     private fun enqueue(mediaId: String, title: String?, artist: String?, album: String?) {
@@ -109,7 +130,7 @@ object StreamPrefetcher {
         scope.launch {
             try {
                 gate.withPermit { StreamResolver.resolve(mediaId, title, artist, album) }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // Prefetch is best-effort; playback retries the full chain on demand.

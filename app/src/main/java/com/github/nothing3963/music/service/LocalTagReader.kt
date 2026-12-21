@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** Local file info: file name plus real tag fields (title/artist/album/track/year/duration/path/size). */
 data class LocalTagInfo(
@@ -33,7 +34,7 @@ class LocalTagReader(private val context: Context) {
         if (mediaStoreId.isBlank()) return@withContext null
         val looksLikePath = mediaStoreId.contains('/') || mediaStoreId.contains('\\')
         if (looksLikePath) {
-            val f = java.io.File(mediaStoreId)
+            val f = File(mediaStoreId)
             if (!f.isFile) return@withContext null
             val mmr = MediaMetadataRetriever()
             try {

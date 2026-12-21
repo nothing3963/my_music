@@ -1,12 +1,11 @@
 package com.github.nothing3963.music.vm
 
+import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.viewModelScope
 import com.github.nothing3963.music.db.entities.Playlist
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.ParsedLyrics
-import com.github.nothing3963.music.service.sanitizeDownloadName
-import com.github.nothing3963.music.service.uniqueDownloadFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,7 +83,7 @@ internal fun AppViewModel.fetchCoverBytes(url: String?): ByteArray? = downloads.
 
 internal fun AppViewModel.downloadDir(): File = paths.downloadDir()
 
-internal fun <T> AppViewModel.runBlockingPref(key: androidx.datastore.preferences.core.Preferences.Key<T>, default: T): T =
+internal fun <T> AppViewModel.runBlockingPref(key: Preferences.Key<T>, default: T): T =
     paths.runBlockingPref(key, default)
 
 suspend fun AppViewModel.renamePlaylist(playlistId: String, newName: String) = playlists.renamePlaylist(playlistId, newName)

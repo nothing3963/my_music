@@ -4,8 +4,8 @@ import com.github.nothing3963.music.db.MusicDatabase
 import com.github.nothing3963.music.db.entities.Artist
 import com.github.nothing3963.music.models.SongItem
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 /**
  * Play history and listening statistics. Reads through [LibraryCore] for

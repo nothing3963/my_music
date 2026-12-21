@@ -1,11 +1,13 @@
 package com.github.nothing3963.music.ui
 
+import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -90,10 +93,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import coil3.compose.AsyncImage
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.models.AlbumRef
 import com.github.nothing3963.music.models.SongItem
@@ -108,21 +114,24 @@ import com.github.nothing3963.music.vm.fetchLyrics
 import com.github.nothing3963.music.vm.hasValidLocalFile
 import com.github.nothing3963.music.vm.isDownloaded
 import com.github.nothing3963.music.vm.saveSongs
+import com.github.nothing3963.music.vm.removeFromLibrary
 import com.github.nothing3963.music.vm.toggleLike
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
 fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onShowQueueTab: () -> Unit = {}, onOpen: (Route) -> Unit) {
     val ctx = LocalContext.current
     val c = controller
     if (c == null || c.mediaItemCount == 0) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(com.github.nothing3963.music.R.string.nothing_playing)) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.nothing_playing)) }
         return
     }
     val item = c.currentMediaItem
@@ -171,9 +180,10 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     )
     val likedSong by vm.db.songDao().observeById(com.github.nothing3963.music.db.dbKeyOf(songItem)).collectAsState(initial = null)
     val liked = likedSong?.liked == true
-    val toastDownloaded = stringResource(com.github.nothing3963.music.R.string.downloaded)
-    val toastDownloadFailed = stringResource(com.github.nothing3963.music.R.string.download_failed)
-    val toastSavedLib = stringResource(com.github.nothing3963.music.R.string.saved_to_library)
+    val toastDownloaded = stringResource(R.string.downloaded)
+    val toastDownloadFailed = stringResource(R.string.download_failed)
+    val toastSavedLib = stringResource(R.string.saved_to_library)
+    val toastRemovedLib = stringResource(R.string.removed_from_library)
     var showMore by remember { mutableStateOf(false) }
     val playingNoDownload by produceState(false, item?.mediaId, showMore) {
         value = showMore && (vm.hasValidLocalFile(songItem) || vm.isDownloaded(songItem))
@@ -186,7 +196,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     var showSleep by remember { mutableStateOf(false) }
     var sleepMins by remember(item?.mediaId) { mutableIntStateOf(0) }
     val translate by Prefs.flow(ctx, Settings.TranslateLyrics, false).collectAsState(initial = false)
-    val coverToggleDesc = stringResource(if (isCircleCover) com.github.nothing3963.music.R.string.cover_style_square else com.github.nothing3963.music.R.string.cover_style_circle)
+    val coverToggleDesc = stringResource(if (isCircleCover) R.string.cover_style_square else R.string.cover_style_circle)
     var toast by remember { mutableStateOf<String?>(null) }
     var swipeHandled by remember(item?.mediaId) { mutableStateOf(false) }
     LaunchedEffect(item?.mediaId) { swipeHandled = false }
@@ -211,18 +221,35 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             Box(
                 Modifier.weight(1f).fillMaxWidth()
                     .pointerInput(item?.mediaId) {
-                        var totalDrag = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { totalDrag = 0f },
+                        var totalX = 0f
+                        var totalY = 0f
+                        detectDragGestures(
+                            onDragStart = { totalX = 0f; totalY = 0f },
                             onDragEnd = {
-                                if (!swipeHandled && kotlin.math.abs(totalDrag) >= 80f) {
-                                    if (totalDrag > 0) c.seekToNextMediaItem() else c.seekToPreviousMediaItem()
-                                    swipeHandled = true
+                                if (!swipeHandled) {
+                                    val ax = kotlin.math.abs(totalX)
+                                    val ay = kotlin.math.abs(totalY)
+                                    val threshold = 80f
+                                    when {
+                                        ax >= threshold && ax >= ay -> {
+                                            // Horizontal swipe: left (x<0) -> previous, right (x>0) -> next.
+                                            seekToVisibleIndex(c, if (totalX < 0) -1 else 1)
+                                            swipeHandled = true
+                                        }
+                                        ay >= threshold -> {
+                                            // Compose y grows downward: up (y<0) -> next, down (y>0) -> previous.
+                                            seekToVisibleIndex(c, if (totalY > 0) -1 else 1)
+                                            swipeHandled = true
+                                        }
+                                    }
                                 }
                             },
-                            onDragCancel = { totalDrag = 0f }
+                            onDragCancel = { totalX = 0f; totalY = 0f }
                         ) { _, dragAmount ->
-                            if (!swipeHandled) totalDrag += dragAmount
+                            if (!swipeHandled) {
+                                totalX += dragAmount.x
+                                totalY += dragAmount.y
+                            }
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -239,7 +266,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 val l = lyrics
                 if (lyricsLoading) {
                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(stringResource(com.github.nothing3963.music.R.string.loading_lyrics), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.loading_lyrics), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(24.dp))
                         Box(Modifier.width(260.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
                         Spacer(Modifier.height(14.dp))
@@ -280,9 +307,9 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 IconButton(onClick = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.TranslateLyrics, !translate) } }) {
-                    Icon(Icons.Filled.Translate, stringResource(com.github.nothing3963.music.R.string.translate_lyrics), tint = if (translate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Filled.Translate, stringResource(R.string.translate_lyrics), tint = if (translate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreHoriz, stringResource(com.github.nothing3963.music.R.string.more)) }
+                IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreHoriz, stringResource(R.string.more)) }
             }
         }
         Text(
@@ -301,11 +328,11 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         )
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onShowQueueTab() }) { Icon(Icons.Filled.QueueMusic, stringResource(com.github.nothing3963.music.R.string.now_playing)) }
+            IconButton(onClick = { onShowQueueTab() }) { Icon(Icons.Filled.QueueMusic, stringResource(R.string.now_playing)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { showLyrics = !showLyrics }) {
                     Icon(
-                        Icons.Filled.Subtitles, stringResource(com.github.nothing3963.music.R.string.lyrics),
+                        Icons.Filled.Subtitles, stringResource(R.string.lyrics),
                         tint = if (showLyrics) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -323,12 +350,12 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 }
                 IconButton(onClick = { showSleep = true }) {
                     Icon(
-                        Icons.Filled.Bedtime, stringResource(com.github.nothing3963.music.R.string.sleep_timer),
+                        Icons.Filled.Bedtime, stringResource(R.string.sleep_timer),
                         tint = if (sleepMins > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                IconButton(onClick = { showSave = true }) { Icon(Icons.Filled.PlaylistAdd, stringResource(com.github.nothing3963.music.R.string.add_to_playlist)) }
-                IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreHoriz, stringResource(com.github.nothing3963.music.R.string.more)) }
+                IconButton(onClick = { showSave = true }) { Icon(Icons.Filled.PlaylistAdd, stringResource(R.string.add_to_playlist)) }
+                IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreHoriz, stringResource(R.string.more)) }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -346,19 +373,19 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { scope.launch(Dispatchers.IO) { vm.toggleLike(songItem) } }) {
                 Icon(
-                    if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, stringResource(com.github.nothing3963.music.R.string.like),
+                    if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, stringResource(R.string.like),
                     tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
             }
-            IconButton(onClick = { c.seekToPreviousMediaItem() }) { Icon(Icons.Filled.SkipPrevious, stringResource(com.github.nothing3963.music.R.string.previous), Modifier.size(32.dp)) }
+            IconButton(onClick = { seekToVisibleIndex(c, -1) }) { Icon(Icons.Filled.SkipPrevious, stringResource(R.string.previous), Modifier.size(32.dp)) }
             Box(
                 Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { if (c.isPlaying) c.pause() else c.play() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(com.github.nothing3963.music.R.string.play_pause), Modifier.size(36.dp))
+                Icon(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(R.string.play_pause), Modifier.size(36.dp))
             }
-            IconButton(onClick = { c.seekToNextMediaItem() }) { Icon(Icons.Filled.SkipNext, stringResource(com.github.nothing3963.music.R.string.next), Modifier.size(32.dp)) }
+            IconButton(onClick = { seekToVisibleIndex(c, 1) }) { Icon(Icons.Filled.SkipNext, stringResource(R.string.next), Modifier.size(32.dp)) }
             IconButton(onClick = {
                 c.repeatMode = when (c.repeatMode) {
                     Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
@@ -367,22 +394,35 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 }
             }) {
                 Icon(
-                    if (c.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, stringResource(com.github.nothing3963.music.R.string.repeat_mode),
+                    if (c.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, stringResource(R.string.repeat_mode),
                     tint = if (c.repeatMode == Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
                 )
+            }
+            IconButton(onClick = {
+                val idx = c.currentMediaItemIndex
+                if (c.mediaItemCount > 1 && idx in 0 until c.mediaItemCount) {
+                    // Move to the next visible song first (same rule as skip-next),
+                    // then remove the original current item; ExoPlayer keeps the
+                    // new current item valid when an earlier index is removed.
+                    seekToVisibleIndex(c, 1)
+                    if (c.currentMediaItemIndex == idx) seekToVisibleIndex(c, -1)
+                    if (idx in 0 until c.mediaItemCount) c.removeMediaItem(idx)
+                }
+            }) {
+                Icon(Icons.Filled.Delete, stringResource(R.string.remove_from_queue))
             }
         }
         Spacer(Modifier.height(20.dp))
     }
 
     if (showSleep) {
-        val sleepCloseStr = stringResource(com.github.nothing3963.music.R.string.close)
-        val sleepMinutesFmt = stringResource(com.github.nothing3963.music.R.string.sleep_minutes_fmt)
-        val sleepStopAfterFmt = stringResource(com.github.nothing3963.music.R.string.sleep_stop_after_fmt)
-        val sleepCancelledStr = stringResource(com.github.nothing3963.music.R.string.sleep_cancelled)
+        val sleepCloseStr = stringResource(R.string.close)
+        val sleepMinutesFmt = stringResource(R.string.sleep_minutes_fmt)
+        val sleepStopAfterFmt = stringResource(R.string.sleep_stop_after_fmt)
+        val sleepCancelledStr = stringResource(R.string.sleep_cancelled)
         AlertDialog(
             onDismissRequest = { showSleep = false },
-            title = { Text(stringResource(com.github.nothing3963.music.R.string.sleep_timer)) },
+            title = { Text(stringResource(R.string.sleep_timer)) },
             text = {
                 Column {
                     listOf(0, 5, 10, 15, 30, 45, 60).forEach { m ->
@@ -397,7 +437,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showSleep = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+            confirmButton = { TextButton(onClick = { showSleep = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 
@@ -408,28 +448,28 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         var pitch by remember { mutableFloatStateOf(c.playbackParameters.pitch) }
         AlertDialog(
             onDismissRequest = { showTempo = false },
-            title = { Text(stringResource(com.github.nothing3963.music.R.string.tempo_pitch)) },
+            title = { Text(stringResource(R.string.tempo_pitch)) },
             text = {
                 Column {
-                    Text(stringResource(com.github.nothing3963.music.R.string.tempo_speed_fmt, String.format(Locale.US, "%.2f", speed)))
+                    Text(stringResource(R.string.tempo_speed_fmt, String.format(Locale.US, "%.2f", speed)))
                     Slider(value = speed, onValueChange = {
                         speed = it
                         c.playbackParameters = PlaybackParameters(speed, pitch)
                     }, valueRange = 0.5f..2f)
                     Spacer(Modifier.height(12.dp))
-                    Text(stringResource(com.github.nothing3963.music.R.string.tempo_pitch_fmt, String.format(Locale.US, "%.2f", pitch)))
+                    Text(stringResource(R.string.tempo_pitch_fmt, String.format(Locale.US, "%.2f", pitch)))
                     Slider(value = pitch, onValueChange = {
                         pitch = it
                         c.playbackParameters = PlaybackParameters(speed, pitch)
                     }, valueRange = 0.5f..2f)
                 }
             },
-            confirmButton = { TextButton(onClick = { showTempo = false }) { Text(stringResource(com.github.nothing3963.music.R.string.done_btn)) } },
+            confirmButton = { TextButton(onClick = { showTempo = false }) { Text(stringResource(R.string.done_btn)) } },
             dismissButton = {
                 TextButton(onClick = {
                     speed = 1f; pitch = 1f
                     c.playbackParameters = PlaybackParameters(1f, 1f)
-                }) { Text(stringResource(com.github.nothing3963.music.R.string.reset_btn)) }
+                }) { Text(stringResource(R.string.reset_btn)) }
             }
         )
     }
@@ -437,27 +477,27 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     if (showEqualizer) {
         val eqState by EqualizerManager.state.collectAsState()
         val info by EqualizerManager.bandInfo.collectAsState()
-        LaunchedEffect(Unit) { EqualizerManager.applyTo(c.audioSessionId) }
+        LaunchedEffect(Unit) { EqualizerManager.applyTo(playerAudioSessionId(c)) }
         AlertDialog(
             onDismissRequest = { showEqualizer = false; EqualizerManager.persist() },
-            title = { Text(stringResource(com.github.nothing3963.music.R.string.equalizer)) },
+            title = { Text(stringResource(R.string.equalizer)) },
             text = {
                 Column(Modifier.fillMaxWidth()) {
                     val bandInfo = info
                     if (bandInfo == null) {
-                        Text(stringResource(com.github.nothing3963.music.R.string.equalizer_unavailable))
+                        Text(stringResource(R.string.equalizer_unavailable))
                     } else {
                         var presetExpanded by remember { mutableStateOf(false) }
-                        val eqUnsupportedStr = stringResource(com.github.nothing3963.music.R.string.eq_system_unsupported)
+                        val eqUnsupportedStr = stringResource(R.string.eq_system_unsupported)
                         val presetLabel: @Composable (String) -> String = { id ->
                             when (id) {
-                                EqualizerManager.PRESET_FLAT -> stringResource(com.github.nothing3963.music.R.string.preset_flat)
-                                EqualizerManager.PRESET_POP -> stringResource(com.github.nothing3963.music.R.string.preset_pop)
-                                EqualizerManager.PRESET_ROCK -> stringResource(com.github.nothing3963.music.R.string.preset_rock)
-                                EqualizerManager.PRESET_JAZZ -> stringResource(com.github.nothing3963.music.R.string.preset_jazz)
-                                EqualizerManager.PRESET_CLASSICAL -> stringResource(com.github.nothing3963.music.R.string.preset_classical)
-                                EqualizerManager.PRESET_SYSTEM -> stringResource(com.github.nothing3963.music.R.string.preset_system)
-                                EqualizerManager.PRESET_CUSTOM -> stringResource(com.github.nothing3963.music.R.string.equalizer_custom)
+                                EqualizerManager.PRESET_FLAT -> stringResource(R.string.preset_flat)
+                                EqualizerManager.PRESET_POP -> stringResource(R.string.preset_pop)
+                                EqualizerManager.PRESET_ROCK -> stringResource(R.string.preset_rock)
+                                EqualizerManager.PRESET_JAZZ -> stringResource(R.string.preset_jazz)
+                                EqualizerManager.PRESET_CLASSICAL -> stringResource(R.string.preset_classical)
+                                EqualizerManager.PRESET_SYSTEM -> stringResource(R.string.preset_system)
+                                EqualizerManager.PRESET_CUSTOM -> stringResource(R.string.equalizer_custom)
                                 else -> id
                             }
                         }
@@ -466,7 +506,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                                 value = presetLabel(eqState.preset),
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text(stringResource(com.github.nothing3963.music.R.string.equalizer_preset)) },
+                                label = { Text(stringResource(R.string.equalizer_preset)) },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = presetExpanded) },
                                 modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                             )
@@ -479,10 +519,10 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                                             EqualizerManager.selectPreset(id)
                                             if (id == EqualizerManager.PRESET_SYSTEM) {
                                                 try {
-                                                    val intent = Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
-                                                        putExtra("android.media.audiofx.extra.AUDIO_SESSION_ID", c.audioSessionId)
-                                                        putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
-                                                        putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
+                                                    val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                                                        putExtra("android.media.audiofx.extra.AUDIO_SESSION_ID", playerAudioSessionId(c))
+                                                        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
+                                                        putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
                                                     }
                                                     ctx.startActivity(intent)
                                                 } catch (e: Exception) {
@@ -503,13 +543,13 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                         Spacer(Modifier.height(8.dp))
                         if (eqState.preset == EqualizerManager.PRESET_SYSTEM) {
                             Text(
-                                stringResource(com.github.nothing3963.music.R.string.eq_system_hint),
+                                stringResource(R.string.eq_system_hint),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(com.github.nothing3963.music.R.string.equalizer_enabled), Modifier.weight(1f))
+                            Text(stringResource(R.string.equalizer_enabled), Modifier.weight(1f))
                             Switch(checked = eqState.enabled, onCheckedChange = { EqualizerManager.setEnabled(it) })
                         }
                         Spacer(Modifier.height(8.dp))
@@ -546,18 +586,18 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                         }
                         }
                     }
-                    BoolSetting(stringResource(com.github.nothing3963.music.R.string.audio_normalization), null, Settings.AudioNormalization, false, Icons.Filled.VolumeUp, onChanged = { MusicService.instance?.applyNormalization() })
+                    BoolSetting(stringResource(R.string.audio_normalization), null, Settings.AudioNormalization, false, Icons.Filled.VolumeUp, onChanged = { MusicService.instance?.applyNormalization() })
                 }
             },
-            confirmButton = { TextButton(onClick = { showEqualizer = false; EqualizerManager.persist() }) { Text(stringResource(com.github.nothing3963.music.R.string.done_btn)) } },
+            confirmButton = { TextButton(onClick = { showEqualizer = false; EqualizerManager.persist() }) { Text(stringResource(R.string.done_btn)) } },
             dismissButton = {
-                TextButton(onClick = { EqualizerManager.selectPreset(EqualizerManager.PRESET_FLAT) }) { Text(stringResource(com.github.nothing3963.music.R.string.reset_btn)) }
+                TextButton(onClick = { EqualizerManager.selectPreset(EqualizerManager.PRESET_FLAT) }) { Text(stringResource(R.string.reset_btn)) }
             }
         )
     }
 
     if (showMore) {
-        val audioManager = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         var vol by remember { mutableFloatStateOf(if (maxVol > 0) audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol else 0f) }
         ModalBottomSheet(onDismissRequest = { showMore = false }, sheetState = rememberModalBottomSheetState()) {
@@ -576,31 +616,48 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    MoreAction(Icons.Filled.PlaylistAdd, stringResource(com.github.nothing3963.music.R.string.add_to_playlist)) { showMore = false; showSave = true }
+                    MoreAction(Icons.Filled.PlaylistAdd, stringResource(R.string.add_to_playlist)) { showMore = false; showSave = true }
                     if (!playingNoDownload) {
-                        MoreAction(Icons.Filled.Download, stringResource(com.github.nothing3963.music.R.string.download)) {
+                        MoreAction(Icons.Filled.Download, stringResource(R.string.download)) {
                             showMore = false
                             vm.download(songItem, downloadConfirmer) { ok ->
                                 if (ok != null) toast = if (ok) toastDownloaded else toastDownloadFailed
                             }
                         }
                     }
-                    MoreAction(Icons.Filled.LibraryAdd, stringResource(com.github.nothing3963.music.R.string.add_to_library)) {
-                        showMore = false
-                        scope.launch(Dispatchers.IO) {
-                            vm.saveSongs(listOf(songItem))
-                            withContext(Dispatchers.Main) { toast = toastSavedLib }
+                    if (likedSong != null) {
+                        MoreAction(Icons.Filled.Delete, stringResource(R.string.remove_from_library)) {
+                            showMore = false
+                            // Remove current from the playing queue and jump to the next visible song.
+                            val idx = c.currentMediaItemIndex
+                            if (c.mediaItemCount > 1 && idx in 0 until c.mediaItemCount) {
+                                seekToVisibleIndex(c, 1)
+                                if (c.currentMediaItemIndex == idx) seekToVisibleIndex(c, -1)
+                                if (idx in 0 until c.mediaItemCount) c.removeMediaItem(idx)
+                            }
+                            scope.launch(Dispatchers.IO) {
+                                vm.removeFromLibrary(songItem)
+                                withContext(Dispatchers.Main) { toast = toastRemovedLib }
+                            }
+                        }
+                    } else {
+                        MoreAction(Icons.Filled.LibraryAdd, stringResource(R.string.add_to_library)) {
+                            showMore = false
+                            scope.launch(Dispatchers.IO) {
+                                vm.saveSongs(listOf(songItem))
+                                withContext(Dispatchers.Main) { toast = toastSavedLib }
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    MoreAction(Icons.Filled.Equalizer, stringResource(com.github.nothing3963.music.R.string.equalizer)) {
+                    MoreAction(Icons.Filled.Equalizer, stringResource(R.string.equalizer)) {
                         showMore = false
                         showEqualizer = true
                     }
-                    MoreAction(Icons.Filled.Timer, stringResource(com.github.nothing3963.music.R.string.tempo_pitch)) { showMore = false; showTempo = true }
-                    MoreAction(Icons.Filled.Info, stringResource(com.github.nothing3963.music.R.string.info)) { showMore = false; showInfo = true }
+                    MoreAction(Icons.Filled.Timer, stringResource(R.string.tempo_pitch)) { showMore = false; showTempo = true }
+                    MoreAction(Icons.Filled.Info, stringResource(R.string.info)) { showMore = false; showInfo = true }
                 }
                 Spacer(Modifier.height(28.dp))
             }
@@ -613,16 +670,17 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     }
 
     if (showInfo) {
-        val unknownStr = stringResource(com.github.nothing3963.music.R.string.field_unknown)
+        val unknownStr = stringResource(R.string.field_unknown)
         val albumTitle = item?.mediaMetadata?.albumTitle?.toString().orEmpty()
         val trackFormat = remember(item?.mediaId) {
             runCatching {
-                c.currentTracks.groups.firstOrNull { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+                c.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }
                     ?.getTrackFormat(0)
             }.getOrNull()
         }
         val bitrateText = trackFormat?.let { f ->
-            if (f.bitrate > 0) "${f.bitrate / 1000} kbps" else unknownStr
+            val bitrate = trackBitrate(f)
+            if (bitrate > 0) "${bitrate / 1000} kbps" else unknownStr
         } ?: unknownStr
         val formatText = trackFormat?.let { f ->
             val mime = f.sampleMimeType ?: ""
@@ -646,39 +704,39 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         val channelsText = trackFormat?.let { f ->
             if (f.channelCount > 0) "${f.channelCount}" else unknownStr
         } ?: unknownStr
-        val sourceLabel = sourceLabels().firstOrNull { it.first == source.name }?.second ?: source.name
+        val sourceLabel = sourceLabel(source)
         val dlState = likedSong?.downloadState ?: 0
         val dlText = stringResource(
             when (dlState) {
-                2 -> com.github.nothing3963.music.R.string.field_dl_done
-                1 -> com.github.nothing3963.music.R.string.field_dl_doing
-                else -> com.github.nothing3963.music.R.string.field_dl_none
+                2 -> R.string.field_dl_done
+                1 -> R.string.field_dl_doing
+                else -> R.string.field_dl_none
             }
         )
         val addedText = likedSong?.createDate?.takeIf { it > 0 }?.let { ts ->
-            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(ts))
+            SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(ts))
         } ?: unknownStr
         val rows = listOf(
-            com.github.nothing3963.music.R.string.field_song_name to title,
-            com.github.nothing3963.music.R.string.artists to artist,
-            com.github.nothing3963.music.R.string.field_album to albumTitle.ifBlank { unknownStr },
-            com.github.nothing3963.music.R.string.field_duration to fmtDuration(if (duration > 0) duration / 1000 else songItem.duration),
-            com.github.nothing3963.music.R.string.field_bitrate to bitrateText,
-            com.github.nothing3963.music.R.string.field_format to formatText,
-            com.github.nothing3963.music.R.string.field_sample_rate to sampleRateText,
-            com.github.nothing3963.music.R.string.field_channels to channelsText,
-            com.github.nothing3963.music.R.string.field_source to sourceLabel,
-            com.github.nothing3963.music.R.string.field_song_id to rawId,
-            com.github.nothing3963.music.R.string.field_liked to stringResource(
-                if (liked) com.github.nothing3963.music.R.string.field_yes else com.github.nothing3963.music.R.string.field_no
+            R.string.field_song_name to title,
+            R.string.artists to artist,
+            R.string.field_album to albumTitle.ifBlank { unknownStr },
+            R.string.field_duration to fmtDuration(if (duration > 0) duration / 1000 else songItem.duration),
+            R.string.field_bitrate to bitrateText,
+            R.string.field_format to formatText,
+            R.string.field_sample_rate to sampleRateText,
+            R.string.field_channels to channelsText,
+            R.string.field_source to sourceLabel,
+            R.string.field_song_id to rawId,
+            R.string.field_liked to stringResource(
+                if (liked) R.string.field_yes else R.string.field_no
             ),
-            com.github.nothing3963.music.R.string.field_play_time to fmtDuration((likedSong?.totalPlayTime ?: 0L) / 1000),
-            com.github.nothing3963.music.R.string.field_added to addedText,
-            com.github.nothing3963.music.R.string.field_download to dlText
+            R.string.field_play_time to fmtDuration((likedSong?.totalPlayTime ?: 0L) / 1000),
+            R.string.field_added to addedText,
+            R.string.field_download to dlText
         )
         AlertDialog(
             onDismissRequest = { showInfo = false },
-            title = { Text(stringResource(com.github.nothing3963.music.R.string.info)) },
+            title = { Text(stringResource(R.string.info)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     rows.forEach { (labelRes, value) ->
@@ -699,8 +757,16 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showInfo = false }) { Text(stringResource(com.github.nothing3963.music.R.string.ok_btn)) }
+                TextButton(onClick = { showInfo = false }) { Text(stringResource(R.string.ok_btn)) }
             }
         )
     }
 }
+
+// Media3 unstable APIs are isolated here so call sites stay clean and lint
+// sees a single, explicit @OptIn boundary.
+@OptIn(UnstableApi::class)
+private fun playerAudioSessionId(controller: MediaController): Int = controller.audioSessionId
+
+@OptIn(UnstableApi::class)
+private fun trackBitrate(format: androidx.media3.common.Format): Int = format.bitrate

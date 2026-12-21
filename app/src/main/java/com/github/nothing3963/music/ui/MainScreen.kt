@@ -35,6 +35,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
@@ -67,6 +68,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil3.compose.AsyncImage
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.models.AlbumRef
 import com.github.nothing3963.music.models.SongItem
@@ -276,19 +278,19 @@ fun MainScreen(vm: AppViewModel = viewModel()) {
                 is Route.QqAlbum, is Route.NetEaseArtist, is Route.NetEaseAlbum,
                 is Route.DbPlaylistRoute -> {
                     val title = when (r) {
-                        is Route.Album -> r.title ?: stringResource(com.github.nothing3963.music.R.string.albums)
-                        is Route.LibraryAlbum -> r.title ?: stringResource(com.github.nothing3963.music.R.string.albums)
+                        is Route.Album -> r.title ?: stringResource(R.string.albums)
+                        is Route.LibraryAlbum -> r.title ?: stringResource(R.string.albums)
                         is Route.Artist -> r.name
                         is Route.LibraryArtist -> r.name
                         is Route.OnlineArtist -> r.name
-                        is Route.SourcePlaylist -> r.title ?: stringResource(com.github.nothing3963.music.R.string.playlist_details)
-                        is Route.Ranking -> r.title ?: stringResource(com.github.nothing3963.music.R.string.chart)
+                        is Route.SourcePlaylist -> r.title ?: stringResource(R.string.playlist_details)
+                        is Route.Ranking -> r.title ?: stringResource(R.string.chart)
                         is Route.KuwoArtist -> r.name
                         is Route.KugouArtist -> r.name
                         is Route.QqArtist -> r.name
-                        is Route.QqAlbum -> r.title ?: stringResource(com.github.nothing3963.music.R.string.albums)
+                        is Route.QqAlbum -> r.title ?: stringResource(R.string.albums)
                         is Route.NetEaseArtist -> r.name
-                        is Route.NetEaseAlbum -> r.title ?: stringResource(com.github.nothing3963.music.R.string.albums)
+                        is Route.NetEaseAlbum -> r.title ?: stringResource(R.string.albums)
                         is Route.DbPlaylistRoute -> r.name
                         else -> ""
                     }
@@ -325,11 +327,11 @@ fun MainScreen(vm: AppViewModel = viewModel()) {
                                     Text(item?.mediaMetadata?.title?.toString() ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                                     Text(item?.mediaMetadata?.artist?.toString() ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                IconButton(onClick = { c.seekToPreviousMediaItem() }) { Icon(Icons.Filled.SkipPrevious, stringResource(com.github.nothing3963.music.R.string.previous)) }
+                                IconButton(onClick = { seekToVisibleIndex(c, -1) }) { Icon(Icons.Filled.SkipPrevious, stringResource(R.string.previous)) }
                                 IconButton(onClick = { if (c.isPlaying) c.pause() else c.play() }) {
-                                    Icon(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(com.github.nothing3963.music.R.string.play_pause))
+                                    Icon(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(R.string.play_pause))
                                 }
-                                IconButton(onClick = { c.seekToNextMediaItem() }) { Icon(Icons.Filled.SkipNext, stringResource(com.github.nothing3963.music.R.string.next)) }
+                                IconButton(onClick = { seekToVisibleIndex(c, 1) }) { Icon(Icons.Filled.SkipNext, stringResource(R.string.next)) }
                             }
                             LinearProgressIndicator(
                                 progress = { (pos.toFloat() / dur).coerceIn(0f, 1f) },
@@ -344,11 +346,11 @@ fun MainScreen(vm: AppViewModel = viewModel()) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         val ind = MaterialTheme.colorScheme.surfaceVariant
                         if (showHomeTab) {
-                            NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text(stringResource(com.github.nothing3963.music.R.string.tab_home)) }, colors = androidx.compose.material3.NavigationBarItemDefaults.colors(indicatorColor = ind))
+                            NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text(stringResource(R.string.tab_home)) }, colors = NavigationBarItemDefaults.colors(indicatorColor = ind))
                         }
-                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.MusicNote, null) }, label = { Text(stringResource(com.github.nothing3963.music.R.string.now_playing), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }, colors = androidx.compose.material3.NavigationBarItemDefaults.colors(indicatorColor = ind))
-                        NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Filled.QueueMusic, null) }, label = { Text(stringResource(com.github.nothing3963.music.R.string.tab_library)) }, colors = androidx.compose.material3.NavigationBarItemDefaults.colors(indicatorColor = ind))
-                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Filled.Person, null) }, label = { Text(stringResource(com.github.nothing3963.music.R.string.tab_profile)) }, colors = androidx.compose.material3.NavigationBarItemDefaults.colors(indicatorColor = ind))
+                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.MusicNote, null) }, label = { Text(stringResource(R.string.now_playing), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }, colors = NavigationBarItemDefaults.colors(indicatorColor = ind))
+                        NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Filled.QueueMusic, null) }, label = { Text(stringResource(R.string.tab_library)) }, colors = NavigationBarItemDefaults.colors(indicatorColor = ind))
+                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Filled.Person, null) }, label = { Text(stringResource(R.string.tab_profile)) }, colors = NavigationBarItemDefaults.colors(indicatorColor = ind))
                     }
                 }
             }
@@ -430,12 +432,12 @@ fun MainScreen(vm: AppViewModel = viewModel()) {
     if (privacyAgreed == false) {
         AlertDialog(
             onDismissRequest = { },
-            title = { Text(stringResource(com.github.nothing3963.music.R.string.privacy_title)) },
+            title = { Text(stringResource(R.string.privacy_title)) },
             text = {
                 Column {
-                    Text(stringResource(com.github.nothing3963.music.R.string.privacy_welcome), color = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.privacy_welcome), color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(12.dp))
-                    Text(stringResource(com.github.nothing3963.music.R.string.privacy_body1))
+                    Text(stringResource(R.string.privacy_body1))
                     Spacer(Modifier.height(8.dp))
                     Text("• 存储权限\n用于扫描和管理本地音乐文件")
                     Spacer(Modifier.height(6.dp))
@@ -443,16 +445,16 @@ fun MainScreen(vm: AppViewModel = viewModel()) {
                     Spacer(Modifier.height(6.dp))
                     Text("• 后台服务\n用于后台播放音乐和保持播放状态")
                     Spacer(Modifier.height(12.dp))
-                    Text(stringResource(com.github.nothing3963.music.R.string.privacy_body2), color = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.privacy_body2), color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(12.dp))
-                    Text(stringResource(com.github.nothing3963.music.R.string.privacy_body3))
+                    Text(stringResource(R.string.privacy_body3))
                 }
             },
             confirmButton = {
-                TextButton(onClick = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.PrivacyAgreed, true) } }) { Text(stringResource(com.github.nothing3963.music.R.string.agree_continue)) }
+                TextButton(onClick = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.PrivacyAgreed, true) } }) { Text(stringResource(R.string.agree_continue)) }
             },
             dismissButton = {
-                TextButton(onClick = { (ctx as? Activity)?.finish() }) { Text(stringResource(com.github.nothing3963.music.R.string.disagree)) }
+                TextButton(onClick = { (ctx as? Activity)?.finish() }) { Text(stringResource(R.string.disagree)) }
             }
         )
     }

@@ -1,8 +1,8 @@
 package com.github.nothing3963.music.db
 
-import com.luhuiguo.chinese.Converter
 import com.github.nothing3963.music.db.entities.Song
 import com.github.nothing3963.music.models.SongItem
+import com.luhuiguo.chinese.Converter
 import java.util.Locale
 
 /**

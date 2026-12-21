@@ -1,8 +1,12 @@
 package com.github.nothing3963.music.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
+import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,19 +30,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -51,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
@@ -74,6 +76,7 @@ import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -84,13 +87,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.datastore.preferences.core.Preferences
 import androidx.media3.session.MediaController
 import coil3.compose.AsyncImage
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.models.PlaylistInfo
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
+import androidx.media3.common.Player
 import com.github.nothing3963.music.playback.MediaItemFactory
+import com.github.nothing3963.music.playback.QueueView
 import com.github.nothing3963.music.playback.StreamPrefetcher
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.playback.filterNotInQueue
@@ -121,6 +128,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -132,7 +140,7 @@ fun OrigTopBar(title: String, onBack: () -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, stringResource(com.github.nothing3963.music.R.string.back)) }
+        IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) }
         Text(
             title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal,
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -356,7 +364,7 @@ fun OrigSongRow(
                 SUB_ARTIST_DURATION -> listOfNotNull(artist.ifBlank { null }, dur.ifBlank { null }).joinToString(" • ")
                 SUB_SEARCH -> listOfNotNull(artist.ifBlank { null }, album, dur.ifBlank { null }).joinToString(" • ")
                 SUB_PLAY_COUNT -> listOfNotNull(
-                    playCount?.let { stringResource(com.github.nothing3963.music.R.string.play_count_fmt, it) },
+                    playCount?.let { stringResource(R.string.play_count_fmt, it) },
                     dur.ifBlank { null }
                 ).joinToString(" • ")
                 else -> when {
@@ -373,7 +381,7 @@ fun OrigSongRow(
         }
         if (showDragHandle) {
             Box(dragHandleModifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.DragHandle, stringResource(com.github.nothing3963.music.R.string.drag_reorder), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Filled.DragHandle, stringResource(R.string.drag_reorder), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (variant == SongRowVariant.Play) {
@@ -383,13 +391,13 @@ fun OrigSongRow(
             ) {
                 Icon(
                     if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    if (isPlaying) stringResource(com.github.nothing3963.music.R.string.pause) else stringResource(com.github.nothing3963.music.R.string.play),
+                    if (isPlaying) stringResource(R.string.pause) else stringResource(R.string.play),
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(com.github.nothing3963.music.R.string.menu)) }
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.menu)) }
             SongMenuDropdown(
                 item = item, vm = vm, controller = controller,
                 expanded = menu, onDismiss = { menu = false },
@@ -433,41 +441,41 @@ internal fun rememberDownloadConfirmer(): suspend (String) -> AppViewModel.Downl
         }
         AlertDialog(
             onDismissRequest = { resumeAction(AppViewModel.DownloadConflictAction.Cancel) },
-            title = { Text(stringResource(com.github.nothing3963.music.R.string.download_file_exists_title)) },
+            title = { Text(stringResource(R.string.download_file_exists_title)) },
             text = {
                 if (editing) {
                     OutlinedTextField(
                         value = nameDraft, onValueChange = { nameDraft = it },
-                        label = { Text(stringResource(com.github.nothing3963.music.R.string.file_name)) },
+                        label = { Text(stringResource(R.string.file_name)) },
                         singleLine = true
                     )
                 } else {
-                    Text(stringResource(com.github.nothing3963.music.R.string.download_file_exists_body, fileName))
+                    Text(stringResource(R.string.download_file_exists_body, fileName))
                 }
             },
             confirmButton = {
                 if (editing) {
                     TextButton(onClick = {
                         resumeAction(AppViewModel.DownloadConflictAction.Rename(nameDraft.takeIf { it.isNotBlank() }))
-                    }) { Text(stringResource(com.github.nothing3963.music.R.string.save)) }
+                    }) { Text(stringResource(R.string.save)) }
                 } else {
                     TextButton(onClick = { resumeAction(AppViewModel.DownloadConflictAction.Overwrite) }) {
-                        Text(stringResource(com.github.nothing3963.music.R.string.overwrite_btn))
+                        Text(stringResource(R.string.overwrite_btn))
                     }
                 }
             },
             dismissButton = {
                 if (editing) {
                     TextButton(onClick = { resumeAction(AppViewModel.DownloadConflictAction.Cancel) }) {
-                        Text(stringResource(com.github.nothing3963.music.R.string.cancel))
+                        Text(stringResource(R.string.cancel))
                     }
                 } else {
                     Row {
                         TextButton(onClick = { editing = true }) {
-                            Text(stringResource(com.github.nothing3963.music.R.string.rename_btn))
+                            Text(stringResource(R.string.rename_btn))
                         }
                         TextButton(onClick = { resumeAction(AppViewModel.DownloadConflictAction.Cancel) }) {
-                            Text(stringResource(com.github.nothing3963.music.R.string.cancel))
+                            Text(stringResource(R.string.cancel))
                         }
                     }
                 }
@@ -504,26 +512,26 @@ internal fun SongMenuDropdown(
     val scope = rememberCoroutineScope()
     val likedSong by vm.db.songDao().observeById(com.github.nothing3963.music.db.dbKeyOf(item)).collectAsState(initial = null)
     val liked = likedSong?.liked == true
-    val toastAdded = stringResource(com.github.nothing3963.music.R.string.added_to_current)
-    val toastAlreadyInQueue = stringResource(com.github.nothing3963.music.R.string.already_in_queue)
-    val toastNotReady = stringResource(com.github.nothing3963.music.R.string.player_not_ready)
-    val toastDownloaded = stringResource(com.github.nothing3963.music.R.string.downloaded)
-    val toastDownloadFailed = stringResource(com.github.nothing3963.music.R.string.download_failed)
-    val toastSavedLib = stringResource(com.github.nothing3963.music.R.string.saved_to_library)
-    val toastRemovedLib = stringResource(com.github.nothing3963.music.R.string.removed_from_library)
+    val toastAdded = stringResource(R.string.added_to_current)
+    val toastAlreadyInQueue = stringResource(R.string.already_in_queue)
+    val toastNotReady = stringResource(R.string.player_not_ready)
+    val toastDownloaded = stringResource(R.string.downloaded)
+    val toastDownloadFailed = stringResource(R.string.download_failed)
+    val toastSavedLib = stringResource(R.string.saved_to_library)
+    val toastRemovedLib = stringResource(R.string.removed_from_library)
     val noDownloadOption by produceState(false, expanded, item) {
         value = expanded && (vm.hasValidLocalFile(item) || vm.isDownloaded(item))
     }
     val downloadConfirmer = rememberDownloadConfirmer()
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (showPlayMenuItem && onPlayNow != null) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.play)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.play)) }, onClick = {
                 onDismiss()
                 onPlayNow.invoke()
             })
         }
         if (queueIndex >= 0) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.play_next)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.play_next)) }, onClick = {
                 onDismiss()
                 controller?.let { c ->
                     val cur = c.currentMediaItemIndex
@@ -531,7 +539,7 @@ internal fun SongMenuDropdown(
                 }
             })
         } else {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.play_next)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.play_next)) }, onClick = {
                 onDismiss()
                 controller?.let { c ->
                     if (isInQueue(item, queueMediaIds(c), queueSongKeys(c))) {
@@ -542,7 +550,7 @@ internal fun SongMenuDropdown(
                     }
                 }
             })
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.add_to_current)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.add_to_current)) }, onClick = {
                 onDismiss()
                 controller?.let { c ->
                     if (isInQueue(item, queueMediaIds(c), queueSongKeys(c))) {
@@ -556,11 +564,11 @@ internal fun SongMenuDropdown(
                 } ?: onToast(toastNotReady)
             })
         }
-        DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.save_to_local_playlist)) }, onClick = {
+        DropdownMenuItem(text = { Text(stringResource(R.string.save_to_local_playlist)) }, onClick = {
             onDismiss(); onSaveRequest()
         })
         if (inLibrary) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.remove_from_library)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.remove_from_library)) }, onClick = {
                 onDismiss()
                 val removedKey = com.github.nothing3963.music.db.dbKeyOf(item)
                 scope.launch(Dispatchers.IO) {
@@ -583,7 +591,7 @@ internal fun SongMenuDropdown(
                 }
             })
         } else {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.add_to_library)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.add_to_library)) }, onClick = {
                 onDismiss()
                 scope.launch(Dispatchers.IO) {
                     vm.saveSongs(listOf(item))
@@ -592,50 +600,52 @@ internal fun SongMenuDropdown(
             })
         }
         if (onRemoveRecord != null) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.remove_record)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.remove_record)) }, onClick = {
                 onDismiss()
                 onRemoveRecord.invoke()
             })
         }
         if (onRemoveFromPlaylist != null) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.remove_from_playlist)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.remove_from_playlist)) }, onClick = {
                 onDismiss()
                 onRemoveFromPlaylist.invoke()
             })
         }
-        DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.view_song_info)) }, onClick = {
+        DropdownMenuItem(text = { Text(stringResource(R.string.view_song_info)) }, onClick = {
             onDismiss()
             if (onShowInfo != null) onShowInfo.invoke() else onShowGenericInfo()
         })
 
         if (onDeleteLocal != null) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.delete_song_title)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.delete_song_title)) }, onClick = {
                 onDismiss()
                 onDeleteLocal.invoke()
             })
         }
         if (queueIndex >= 0) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.remove_from_queue)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.remove_from_queue)) }, onClick = {
                 onDismiss()
                 controller?.removeMediaItem(queueIndex)
             })
         }
         if (item.source == Source.YOUTUBE) {
-            item.album?.id?.takeIf { it.isNotBlank() }?.let { aid ->
-                DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.albums)) }, onClick = { onDismiss(); onOpen(Route.Album(aid, item.album.title)) })
+            item.album?.let { album ->
+                album.id?.takeIf { it.isNotBlank() }?.let { aid ->
+                    DropdownMenuItem(text = { Text(stringResource(R.string.albums)) }, onClick = { onDismiss(); onOpen(Route.Album(aid, album.title)) })
+                }
             }
         }
         if (item.source != Source.LOCAL) {
             item.artists.firstOrNull { it.id != null }?.let { a ->
-                DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.artist_name_fmt, a.name)) }, onClick = { onDismiss(); onOpen(Route.OnlineArtist(item.source, a.id!!, a.name, item.thumbnailUrl)) })
+                DropdownMenuItem(text = { Text(stringResource(R.string.artist_name_fmt, a.name)) }, onClick = { onDismiss(); onOpen(Route.OnlineArtist(item.source, a.id!!, a.name, item.thumbnailUrl)) })
             }
         }
-        DropdownMenuItem(text = { Text(if (liked) stringResource(com.github.nothing3963.music.R.string.unlike) else stringResource(com.github.nothing3963.music.R.string.like)) }, onClick = {
+        DropdownMenuItem(text = { Text(if (liked) stringResource(R.string.unlike) else stringResource(R.string.like)) }, onClick = {
             onDismiss()
             scope.launch(Dispatchers.IO) { vm.toggleLike(item) }
         })
         if (!hideDownload && !noDownloadOption) {
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.download)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.download)) }, onClick = {
                 onDismiss()
                 vm.download(item, downloadConfirmer) { ok ->
                     if (ok != null) onToast(if (ok) toastDownloaded else toastDownloadFailed)
@@ -664,13 +674,13 @@ fun SaveToPlaylistDialog(vm: AppViewModel, items: List<SongItem>, onDismiss: () 
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(com.github.nothing3963.music.R.string.add_to_playlist)) },
+        title = { Text(stringResource(R.string.add_to_playlist)) },
         text = {
             Column {
                 if (creating) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(com.github.nothing3963.music.R.string.playlist_name)) }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.playlist_name)) }, singleLine = true)
                 } else {
-                    if (playlists.isEmpty()) Text(stringResource(com.github.nothing3963.music.R.string.no_local_playlists))
+                    if (playlists.isEmpty()) Text(stringResource(R.string.no_local_playlists))
                     playlists.take(15).forEach { p ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
@@ -694,11 +704,11 @@ fun SaveToPlaylistDialog(vm: AppViewModel, items: List<SongItem>, onDismiss: () 
                     vm.addToPlaylist(pl.id, items)
                 }
                 onDismiss()
-            }) { Text(stringResource(com.github.nothing3963.music.R.string.create)) }
+            }) { Text(stringResource(R.string.create)) }
         },
         dismissButton = {
             TextButton(onClick = { if (creating) creating = false else creating = true }) {
-                Text(if (creating) stringResource(com.github.nothing3963.music.R.string.cancel) else stringResource(com.github.nothing3963.music.R.string.new_playlist))
+                Text(if (creating) stringResource(R.string.cancel) else stringResource(R.string.new_playlist))
             }
         }
     )
@@ -706,27 +716,27 @@ fun SaveToPlaylistDialog(vm: AppViewModel, items: List<SongItem>, onDismiss: () 
 
 /** Overflow actions for a whole song list: add-all-to-queue / save-as-local-playlist. */
 @Composable
-fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = com.github.nothing3963.music.R.string.add_artist_blacklist, overflowExtraAtBottom: Boolean = false, showRefreshAll: Boolean = false, onPlayAll: ((List<SongItem>) -> Unit)? = null, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, onExpandAll: (suspend () -> List<SongItem>)? = null) {
+fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, overflowExtraAtBottom: Boolean = false, showRefreshAll: Boolean = false, onPlayAll: ((List<SongItem>) -> Unit)? = null, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, onExpandAll: (suspend () -> List<SongItem>)? = null) {
     var menu by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     /** Batch actions use the full list: when the screen is paginated, fetch all pages first. */
     suspend fun allItems(): List<SongItem> = onExpandAll?.invoke()?.takeIf { it.isNotEmpty() } ?: items
-    val toastAdded = stringResource(com.github.nothing3963.music.R.string.added_to_current)
-    val toastAlreadyInQueue = stringResource(com.github.nothing3963.music.R.string.already_in_queue)
-    val toastNotReady = stringResource(com.github.nothing3963.music.R.string.player_not_ready)
-    val toastDownloadingAll = stringResource(com.github.nothing3963.music.R.string.download_all_started)
-    val toastAllDoneFmt = stringResource(com.github.nothing3963.music.R.string.download_all_done_fmt)
-    val toastSavedPlaylist = stringResource(com.github.nothing3963.music.R.string.saved_as_local_playlist)
-    val toastSyncDoneFmt = stringResource(com.github.nothing3963.music.R.string.sync_playlist_done_fmt)
-    val toastSyncUpToDate = stringResource(com.github.nothing3963.music.R.string.sync_playlist_up_to_date)
-    val toastSyncFailed = stringResource(com.github.nothing3963.music.R.string.sync_playlist_failed)
-    val toastRefreshedAllFmt = stringResource(com.github.nothing3963.music.R.string.refreshed_all_fmt)
+    val toastAdded = stringResource(R.string.added_to_current)
+    val toastAlreadyInQueue = stringResource(R.string.already_in_queue)
+    val toastNotReady = stringResource(R.string.player_not_ready)
+    val toastDownloadingAll = stringResource(R.string.download_all_started)
+    val toastAllDoneFmt = stringResource(R.string.download_all_done_fmt)
+    val toastSavedPlaylist = stringResource(R.string.saved_as_local_playlist)
+    val toastSyncDoneFmt = stringResource(R.string.sync_playlist_done_fmt)
+    val toastSyncUpToDate = stringResource(R.string.sync_playlist_up_to_date)
+    val toastSyncFailed = stringResource(R.string.sync_playlist_failed)
+    val toastRefreshedAllFmt = stringResource(R.string.refreshed_all_fmt)
     Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(com.github.nothing3963.music.R.string.list_actions)) }
+        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.list_actions)) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (onPlayAll != null) {
-                DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.play_all)) }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.play_all)) }, onClick = {
                     menu = false
                     if (onExpandAll != null) scope.launch(Dispatchers.IO) {
                         val full = allItems()
@@ -740,7 +750,7 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
                     overflowExtra.invoke()
                 })
             }
-            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.add_to_current)) }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.add_to_current)) }, onClick = {
                 menu = false
                 scope.launch(Dispatchers.IO) {
                     val full = allItems()
@@ -763,7 +773,7 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
                 }
             })
             if (!hideDownload) {
-                DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.download_all)) }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.download_all)) }, onClick = {
                     menu = false
                     toast = toastDownloadingAll
                     scope.launch(Dispatchers.IO) {
@@ -775,7 +785,7 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
                 })
             }
             if (!hideSaveAsLocal) {
-                DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.save_as_local_playlist)) }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.save_as_local_playlist)) }, onClick = {
                     menu = false
                     scope.launch(Dispatchers.IO) {
                         val full = allItems()
@@ -787,7 +797,7 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
                 })
             }
             if (syncPlaylistId != null) {
-                DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.sync_playlist)) }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.sync_playlist)) }, onClick = {
                     menu = false
                     // Warm the queue's first streams while the network sync runs.
                     controller?.let { c -> StreamPrefetcher.prefetchNext(c, depth = 2) }
@@ -810,7 +820,7 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
                 })
             }
             if (showRefreshAll) {
-                DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.refresh_all_song_info)) }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.refresh_all_song_info)) }, onClick = {
                     menu = false
                     scope.launch(Dispatchers.IO) {
                         val targets = allItems().distinctBy { it.mediaId() }
@@ -832,7 +842,7 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
 
 /** Play-all pill plus overflow menu (add to queue / save as playlist). */
 @Composable
-fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = com.github.nothing3963.music.R.string.add_artist_blacklist, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, filterActive: Boolean = false, onToggleFilter: (() -> Unit)? = null, onPlayAll: ((List<SongItem>) -> Unit)? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false) {
+fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, filterActive: Boolean = false, onToggleFilter: (() -> Unit)? = null, onPlayAll: ((List<SongItem>) -> Unit)? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false) {
     val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Surface(
@@ -847,7 +857,7 @@ fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, contro
             Row(Modifier.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(com.github.nothing3963.music.R.string.play_all), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.play_all), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
             }
         }
         if (onFetchAll != null) {
@@ -855,7 +865,7 @@ fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, contro
                 if (fetchingAll) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
-                    Icon(Icons.Filled.CloudDownload, contentDescription = stringResource(com.github.nothing3963.music.R.string.fetch_all_songs))
+                    Icon(Icons.Filled.CloudDownload, contentDescription = stringResource(R.string.fetch_all_songs))
                 }
             }
         }
@@ -914,7 +924,7 @@ fun LoadingBox(error: String?, onRetry: () -> Unit) {
         if (error != null) {
             Text(error, color = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(12.dp))
-            Button(onClick = onRetry) { Text(stringResource(com.github.nothing3963.music.R.string.retry)) }
+            Button(onClick = onRetry) { Text(stringResource(R.string.retry)) }
         } else {
             CircularProgressIndicator()
         }
@@ -987,9 +997,9 @@ internal fun SourceSwitchRow(title: String, checked: Boolean, subtitle: String? 
 
 @Composable
 internal fun localizedQualityLabel(label: String): String = when {
-    label == "不限" -> stringResource(com.github.nothing3963.music.R.string.quality_unlimited)
-    label == "320kbps 以上" -> stringResource(com.github.nothing3963.music.R.string.quality_ultra)
-    label.endsWith(" 以下") -> stringResource(com.github.nothing3963.music.R.string.quality_below_fmt, label.removeSuffix(" 以下"))
+    label == "不限" -> stringResource(R.string.quality_unlimited)
+    label == "320kbps 以上" -> stringResource(R.string.quality_ultra)
+    label.endsWith(" 以下") -> stringResource(R.string.quality_below_fmt, label.removeSuffix(" 以下"))
     else -> label
 }
 
@@ -1018,20 +1028,20 @@ internal fun QualityChoiceRow(title: String, options: List<Pair<String, String>>
                             Modifier.fillMaxWidth().clickable { onSelect(v); show = false }.padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            androidx.compose.material3.RadioButton(selected = v == selected, onClick = { onSelect(v); show = false })
+                            RadioButton(selected = v == selected, onClick = { onSelect(v); show = false })
                             Spacer(Modifier.width(8.dp))
                             Text(localizedQualityLabel(label))
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { show = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+            confirmButton = { TextButton(onClick = { show = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 }
 
 @Composable
-fun BoolSetting(title: String, subtitle: String? = null, key: androidx.datastore.preferences.core.Preferences.Key<Boolean>, default: Boolean, icon: ImageVector? = null, onChanged: ((Boolean) -> Unit)? = null) {
+fun BoolSetting(title: String, subtitle: String? = null, key: Preferences.Key<Boolean>, default: Boolean, icon: ImageVector? = null, onChanged: ((Boolean) -> Unit)? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val v by Prefs.flow(ctx, key, default).collectAsState(initial = default)
@@ -1054,7 +1064,7 @@ fun BoolSetting(title: String, subtitle: String? = null, key: androidx.datastore
 @Composable
 fun ChoiceSetting(
     title: String, subtitle: String? = null,
-    key: androidx.datastore.preferences.core.Preferences.Key<String>, default: String,
+    key: Preferences.Key<String>, default: String,
     options: List<String>, icon: ImageVector? = null,
     labelMapper: (String) -> String = { it },
     onChanged: ((String) -> Unit)? = null
@@ -1092,7 +1102,7 @@ fun ChoiceSetting(
                             }.padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            androidx.compose.material3.RadioButton(selected = o == v, onClick = {
+                            RadioButton(selected = o == v, onClick = {
                                 scope.launch(Dispatchers.IO) { Prefs.write(ctx, key, o) }
                                 onChanged?.invoke(o)
                                 show = false
@@ -1103,19 +1113,19 @@ fun ChoiceSetting(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { show = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+            confirmButton = { TextButton(onClick = { show = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 }
 
 @Composable
 internal fun songsTabLabel(tab: SongsTab): String = when (tab) {
-    SongsTab.LIBRARY -> stringResource(com.github.nothing3963.music.R.string.songs)
-    SongsTab.PLAYLISTS -> stringResource(com.github.nothing3963.music.R.string.playlists)
-    SongsTab.LIKED -> stringResource(com.github.nothing3963.music.R.string.tab_liked)
-    SongsTab.DOWNLOADS -> stringResource(com.github.nothing3963.music.R.string.download)
-    SongsTab.ARTISTS -> stringResource(com.github.nothing3963.music.R.string.artists)
-    SongsTab.ALBUMS -> stringResource(com.github.nothing3963.music.R.string.albums)
+    SongsTab.LIBRARY -> stringResource(R.string.songs)
+    SongsTab.PLAYLISTS -> stringResource(R.string.playlists)
+    SongsTab.LIKED -> stringResource(R.string.tab_liked)
+    SongsTab.DOWNLOADS -> stringResource(R.string.download)
+    SongsTab.ARTISTS -> stringResource(R.string.artists)
+    SongsTab.ALBUMS -> stringResource(R.string.albums)
 }
 
 /**
@@ -1197,7 +1207,7 @@ internal fun FilterToggleButton(
     IconButton(onClick = onClick, modifier = modifier) {
         Icon(
             Icons.Filled.FilterList,
-            contentDescription = stringResource(com.github.nothing3963.music.R.string.filter),
+            contentDescription = stringResource(R.string.filter),
             tint = if (active) MaterialTheme.colorScheme.primary else LocalContentColor.current
         )
     }
@@ -1217,7 +1227,7 @@ internal fun FilterTextField(
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         singleLine = true,
-        placeholder = { Text(stringResource(com.github.nothing3963.music.R.string.filter_hint)) },
+        placeholder = { Text(stringResource(R.string.filter_hint)) },
         leadingIcon = { Icon(Icons.Filled.FilterList, contentDescription = null) }
     )
 }
@@ -1244,7 +1254,7 @@ internal fun SongsTabOrderSetting() {
     }
     Column(Modifier.fillMaxWidth()) {
         Text(
-            stringResource(com.github.nothing3963.music.R.string.songs_tab_order_hint),
+            stringResource(R.string.songs_tab_order_hint),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
@@ -1255,16 +1265,16 @@ internal fun SongsTabOrderSetting() {
             ) {
                 Text("${index + 1}. ${songsTabLabel(tab)}", Modifier.weight(1f))
                 IconButton(onClick = { persist(moveSongsTab(ordered, tab, -1)) }, enabled = index > 0) {
-                    Icon(Icons.Filled.KeyboardArrowUp, stringResource(com.github.nothing3963.music.R.string.move_up))
+                    Icon(Icons.Filled.KeyboardArrowUp, stringResource(R.string.move_up))
                 }
                 IconButton(onClick = { persist(moveSongsTab(ordered, tab, 1)) }, enabled = index < ordered.lastIndex) {
-                    Icon(Icons.Filled.KeyboardArrowDown, stringResource(com.github.nothing3963.music.R.string.move_down))
+                    Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.move_down))
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { persist(DEFAULT_SONGS_TAB_ORDER) }) {
-                Text(stringResource(com.github.nothing3963.music.R.string.reset_default_order))
+                Text(stringResource(R.string.reset_default_order))
             }
         }
     }
@@ -1286,7 +1296,7 @@ fun fmtBytesHelp(bytes: Long): String = when {
     else -> String.format(Locale.US, "%.1f GB", bytes / 1073741824.0)
 }
 
-fun hasAudioPermission(ctx: android.content.Context): Boolean {
+fun hasAudioPermission(ctx: Context): Boolean {
     val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
     return ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
 }
@@ -1313,16 +1323,17 @@ internal fun ProfileNavRow(icon: ImageVector, title: String, onClick: () -> Unit
 
 @Composable
 internal fun dayLabel(ts: Long): String {
-    val cal = java.util.Calendar.getInstance()
-    val today = java.util.Calendar.getInstance()
-    fun sameDay(a: java.util.Calendar, b: java.util.Calendar) =
-        a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) && a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
+    val locale = LocalConfiguration.current.locales[0]
+    val cal = Calendar.getInstance(locale)
+    val today = Calendar.getInstance(locale)
+    fun sameDay(a: Calendar, b: Calendar) =
+        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
     cal.timeInMillis = ts
-    val yesterday = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
+    val yesterday = Calendar.getInstance(locale).apply { add(Calendar.DAY_OF_YEAR, -1) }
     return when {
-        sameDay(cal, today) -> stringResource(com.github.nothing3963.music.R.string.today)
-        sameDay(cal, yesterday) -> stringResource(com.github.nothing3963.music.R.string.yesterday)
-        else -> SimpleDateFormat("yyyy年M月d日", Locale.getDefault()).format(Date(ts))
+        sameDay(cal, today) -> stringResource(R.string.today)
+        sameDay(cal, yesterday) -> stringResource(R.string.yesterday)
+        else -> SimpleDateFormat("yyyy年M月d日", locale).format(Date(ts))
     }
 }
 
@@ -1337,6 +1348,33 @@ internal fun queueSongKeys(controller: MediaController): Set<String> =
             mi.mediaMetadata.albumTitle?.toString()
         )
     }.toSet()
+
+internal fun seekToVisibleIndex(c: MediaController, direction: Int) {
+    val mediaIds = (0 until c.mediaItemCount).map { c.getMediaItemAt(it)?.mediaId ?: "" }
+    val view = QueueView.build(mediaIds, StreamResolver.globalEnabled, c.currentMediaItemIndex)
+    val cur = c.currentMediaItemIndex
+    val target = if (direction < 0) {
+        view.visibleIndices.lastOrNull { it < cur } ?: -1
+    } else {
+        view.nextAfter(cur)
+    }
+    if (target >= 0) {
+        c.seekTo(target, 0L)
+        c.play()
+    } else if (direction > 0) {
+        val first = view.visibleIndices.firstOrNull()
+        if (first != null && c.repeatMode == Player.REPEAT_MODE_ALL) {
+            c.seekTo(first, 0L)
+            c.play()
+        }
+    } else if (direction < 0 && c.repeatMode == Player.REPEAT_MODE_ALL) {
+        val last = view.visibleIndices.lastOrNull()
+        if (last != null) {
+            c.seekTo(last, 0L)
+            c.play()
+        }
+    }
+}
 
 internal fun removeFromQueueByMediaId(controller: MediaController?, mediaId: String) {
     val c = controller ?: return
@@ -1369,11 +1407,11 @@ internal fun OrigChip(text: String, selected: Boolean, onClick: () -> Unit) {
 // ---------- home cache (background-refresh on top of last good data) ----------
 
 /** Decodes Kugou's `data:image/png;base64,...` QR payload into a bitmap. */
-internal fun decodeQrImage(dataUri: String?): android.graphics.Bitmap? {
+internal fun decodeQrImage(dataUri: String?): Bitmap? {
     val payload = dataUri?.substringAfter(',', "")?.takeIf { it.isNotBlank() } ?: return null
     return try {
-        val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
-        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val bytes = Base64.decode(payload, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     } catch (e: Exception) {
         null
     }

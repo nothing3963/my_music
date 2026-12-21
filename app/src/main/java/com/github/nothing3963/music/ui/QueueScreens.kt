@@ -1,10 +1,7 @@
 package com.github.nothing3963.music.ui
 
 import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,13 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -39,51 +31,55 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaController
-import coil3.compose.AsyncImage
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.models.AlbumRef
-import com.github.nothing3963.music.models.PlaylistInfo
 import com.github.nothing3963.music.models.SongItem
-import com.github.nothing3963.music.models.Source
-import com.github.nothing3963.music.network.ALL_SOURCES
-import com.github.nothing3963.music.network.Capability
+import com.github.nothing3963.music.network.NetLog
+import com.github.nothing3963.music.playback.QueueView
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
-import com.github.nothing3963.music.vm.sourceCapabilities
-import com.github.nothing3963.music.vm.categoryPlaylists
-import com.github.nothing3963.music.vm.rankingList
 import com.github.nothing3963.music.vm.refreshSongInfo
-import com.github.nothing3963.music.vm.tagGroups
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private fun mediaItemToSongItem(mi: MediaItem, durationSec: Long = -1): SongItem {
+    val (src, rawId) = SongItem.fromMediaId(mi.mediaId)
+    return SongItem(
+        id = rawId,
+        title = mi.mediaMetadata.title?.toString() ?: mi.mediaId,
+        duration = durationSec,
+        artists = com.github.nothing3963.music.db.artistRefsFrom(mi.mediaMetadata.artist?.toString()),
+        album = mi.mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }?.let { AlbumRef(null, it) },
+        thumbnailUrl = mi.mediaMetadata.artworkUri?.toString(),
+        source = src,
+        artistText = com.github.nothing3963.music.db.normalizeArtistText(mi.mediaMetadata.artist?.toString())
+    )
+}
 
 @Composable
 fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBack: () -> Unit, onOpen: (Route) -> Unit = {}) {
@@ -92,8 +88,8 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
     val c = controller
     if (c == null || c.mediaItemCount == 0) {
         Column(Modifier.fillMaxSize()) {
-            OrigTopBar(stringResource(com.github.nothing3963.music.R.string.queue_title), onBack)
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(com.github.nothing3963.music.R.string.no_songs_yet)) }
+            OrigTopBar(stringResource(R.string.queue_title), onBack)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_songs_yet)) }
         }
         return
     }
@@ -110,8 +106,12 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
     var nameSortAsc by remember { mutableStateOf<Boolean?>(null) }
     var queueMenu by remember { mutableStateOf(false) }
     val pendingNext by StreamResolver.pendingNext.collectAsState()
-    val refreshedAllFmt = stringResource(com.github.nothing3963.music.R.string.refreshed_all_fmt)
-    val sortByNameDesc = stringResource(com.github.nothing3963.music.R.string.sort_by_name)
+    val queueViewState by StreamResolver.queueView.collectAsState()
+    val hiddenSectionTitle = stringResource(R.string.queue_hidden_section)
+    val hiddenHint = stringResource(R.string.queue_hidden_hint)
+    LaunchedEffect(c) { StreamResolver.rebuildQueueView(c) }
+    val refreshedAllFmt = stringResource(R.string.refreshed_all_fmt)
+    val sortByNameDesc = stringResource(R.string.sort_by_name)
     val selectedKey = pendingNext?.first
     var showSaveQueue by remember { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -123,22 +123,29 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
         }
     }
     val curIdx = if (tick >= 0) c.currentMediaItemIndex else 0
+    val visibleIdxs = remember(queueItems, queueViewState, curIdx) {
+        QueueView.build(queueItems.map { it.mediaId }, StreamResolver.globalEnabled, curIdx).visibleIndices.filter { it in queueItems.indices }
+    }
+    val visibleSet = visibleIdxs.toSet()
+    val hiddenIdxs = queueItems.indices.filter { it !in visibleSet }
+    val visibleItems = visibleIdxs.map { queueItems[it] }
+    val currentVisibleIdxs by rememberUpdatedState(visibleIdxs)
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.Top
         ) {
             Column(Modifier.weight(1f)) {
-                Text(stringResource(com.github.nothing3963.music.R.string.queue_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.queue_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 val durText = c.duration.takeIf { it > 0 }?.let { fmtDuration(it / 1000) } ?: ""
                 Text(
-                    stringResource(com.github.nothing3963.music.R.string.song_count_unit, queueItems.size) + if (durText.isNotBlank()) " • $durText" else "",
+                    stringResource(R.string.song_count_unit, visibleItems.size) + if (durText.isNotBlank()) " • $durText" else "",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (!lockQueue) {
                     Spacer(Modifier.height(4.dp))
-                    Text(stringResource(com.github.nothing3963.music.R.string.drag_handle_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.drag_handle_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             // 按歌名排序整个播放队列（中文按拼音），并保持当前播放项不变。
@@ -154,27 +161,35 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                             val count = c.mediaItemCount
                             if (count > 1) {
                                 val items = (0 until count).map { c.getMediaItemAt(it) }
-                                val collator = Collator.getInstance(Locale.CHINA)
-                                val order = items.indices.sortedWith { a, b ->
-                                    val cmp = collator.compare(
-                                        items[a].mediaMetadata.title?.toString().orEmpty(),
-                                        items[b].mediaMetadata.title?.toString().orEmpty()
-                                    )
-                                    if (ascending) cmp else -cmp
-                                }
-                                // 用原始下标追踪重排，重名歌曲也能稳定保持相对顺序。
-                                val working = items.indices.toMutableList()
-                                for (i in order.indices) {
-                                    val from = working.indexOf(order[i])
-                                    if (from != i) {
-                                        c.moveMediaItem(from, i)
-                                        working.add(i, working.removeAt(from))
+                                val vis = QueueView.build(items.map { it.mediaId }, StreamResolver.globalEnabled, c.currentMediaItemIndex).visibleIndices
+                                if (vis.size > 1) {
+                                    val collator = Collator.getInstance(Locale.CHINA)
+                                    val sortedVis = vis.sortedWith { a, b ->
+                                        val cmp = collator.compare(
+                                            items[a].mediaMetadata.title?.toString().orEmpty(),
+                                            items[b].mediaMetadata.title?.toString().orEmpty()
+                                        )
+                                        if (ascending) cmp else -cmp
                                     }
+                                    // Hidden items keep their slots: the full target order
+                                    // only permutes the visible slots among themselves.
+                                    val order = items.indices.toMutableList().apply {
+                                        vis.forEachIndexed { idx, slot -> this[slot] = sortedVis[idx] }
+                                    }
+                                    // Apply by original indices so duplicate songs stay stable.
+                                    val working = items.indices.toMutableList()
+                                    for (i in order.indices) {
+                                        val from = working.indexOf(order[i])
+                                        if (from != i) {
+                                            c.moveMediaItem(from, i)
+                                            working.add(i, working.removeAt(from))
+                                        }
+                                    }
+                                    queueItems = order.map { items[it] }
                                 }
-                                queueItems = order.map { items[it] }
                             }
                         } catch (e: Exception) {
-                            com.github.nothing3963.music.network.NetLog.log("queue sort EXC ${e.javaClass.simpleName}: ${e.message}")
+                            NetLog.log("queue sort EXC ${e.javaClass.simpleName}: ${e.message}")
                         } finally {
                             sorting = false
                         }
@@ -197,23 +212,28 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                         try {
                             val count = c.mediaItemCount
                             if (count > 1) {
-                                val curIdx = c.currentMediaItemIndex
+                                val curGlobal = c.currentMediaItemIndex
                                 val items = (0 until count).map { c.getMediaItemAt(it) }
-                                val curItem = items[curIdx]
-                                val others = items.filterIndexed { idx, _ -> idx != curIdx }.shuffled()
-                                val target = others.subList(0, curIdx) + curItem + others.subList(curIdx, others.size)
-                                val working = items.toMutableList()
-                                for (i in target.indices) {
-                                    val from = working.indexOf(target[i])
-                                    if (from != i) {
-                                        c.moveMediaItem(from, i)
-                                        working.add(i, working.removeAt(from))
+                                val vis = QueueView.build(items.map { it.mediaId }, StreamResolver.globalEnabled, curGlobal).visibleIndices
+                                val slots = vis.filter { it != curGlobal }
+                                if (slots.size > 1) {
+                                    val shuffledSlots = slots.shuffled()
+                                    val target = items.indices.toMutableList().apply {
+                                        slots.forEachIndexed { idx, slot -> this[slot] = shuffledSlots[idx] }
                                     }
+                                    val working = items.indices.toMutableList()
+                                    for (i in target.indices) {
+                                        val from = working.indexOf(target[i])
+                                        if (from != i) {
+                                            c.moveMediaItem(from, i)
+                                            working.add(i, working.removeAt(from))
+                                        }
+                                    }
+                                    queueItems = target.map { items[it] }
                                 }
-                                queueItems = target
                             }
                         } catch (e: Exception) {
-                            com.github.nothing3963.music.network.NetLog.log("queue shuffle EXC ${e.javaClass.simpleName}: ${e.message}")
+                            NetLog.log("queue shuffle EXC ${e.javaClass.simpleName}: ${e.message}")
                         } finally {
                             shuffling = false
                         }
@@ -221,42 +241,31 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                 },
                 enabled = !lockQueue && !sorting
             ) {
-                Icon(Icons.Filled.Shuffle, stringResource(com.github.nothing3963.music.R.string.shuffle_order), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Filled.Shuffle, stringResource(R.string.shuffle_order), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.LockQueue, !lockQueue) } }) {
-                Icon(if (lockQueue) Icons.Filled.Lock else Icons.Filled.LockOpen, stringResource(com.github.nothing3963.music.R.string.lock_queue), tint = if (lockQueue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(if (lockQueue) Icons.Filled.Lock else Icons.Filled.LockOpen, stringResource(R.string.lock_queue), tint = if (lockQueue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
                 IconButton(onClick = { queueMenu = true }) {
-                    Icon(Icons.Filled.MoreVert, stringResource(com.github.nothing3963.music.R.string.list_actions), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Filled.MoreVert, stringResource(R.string.list_actions), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.save_as_local_playlist)) }, onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.save_as_local_playlist)) }, onClick = {
                         queueMenu = false
                         showSaveQueue = true
                     })
-                    DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.clear_queue)) }, onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.clear_queue)) }, onClick = {
                         queueMenu = false
                         StreamResolver.pendingNext.value = null
                         c.clearMediaItems()
                         queueItems = emptyList()
                     })
-                    DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.refresh_all_song_info)) }, onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.refresh_all_song_info)) }, onClick = {
                         queueMenu = false
-                        val snapshot = queueItems
+                        val snapshot = visibleItems
                         scope.launch(Dispatchers.IO) {
-                            val targets = snapshot.distinctBy { it.mediaId }.map { mi ->
-                                val (src, rawId) = SongItem.fromMediaId(mi.mediaId)
-                                SongItem(
-                                    id = rawId,
-                                    title = mi.mediaMetadata.title?.toString() ?: mi.mediaId,
-                                    artists = com.github.nothing3963.music.db.artistRefsFrom(mi.mediaMetadata.artist?.toString()),
-                                    album = mi.mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }?.let { AlbumRef(null, it) },
-                                    thumbnailUrl = mi.mediaMetadata.artworkUri?.toString(),
-                                    source = src,
-                                    artistText = com.github.nothing3963.music.db.normalizeArtistText(mi.mediaMetadata.artist?.toString())
-                                )
-                            }
+                            val targets = snapshot.distinctBy { it.mediaId }.map { mediaItemToSongItem(it) }
                             var okCount = 0
                             for (t in targets) {
                                 if (vm.refreshSongInfo(t)) okCount++
@@ -270,19 +279,10 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
             }
         }
         LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(queueItems) { i, mi ->
+            itemsIndexed(visibleItems) { viewPos, mi ->
+                val i = visibleIdxs[viewPos]
                 val updMediaId by rememberUpdatedState(mi.mediaId)
-                val (src, rawId) = SongItem.fromMediaId(mi.mediaId)
-                val songItem = SongItem(
-                    id = rawId,
-                    title = mi.mediaMetadata.title?.toString() ?: mi.mediaId,
-                    duration = if (i == curIdx && c.duration > 0) c.duration / 1000 else -1,
-                    artists = com.github.nothing3963.music.db.artistRefsFrom(mi.mediaMetadata.artist?.toString()),
-                    album = mi.mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }?.let { AlbumRef(null, it) },
-                    thumbnailUrl = mi.mediaMetadata.artworkUri?.toString(),
-                    source = src,
-                    artistText = com.github.nothing3963.music.db.normalizeArtistText(mi.mediaMetadata.artist?.toString())
-                )
+                val songItem = mediaItemToSongItem(mi, if (i == curIdx && c.duration > 0) c.duration / 1000 else -1)
                 Box(
                     Modifier.then(
                         if (dragIndex == i) Modifier.offset { IntOffset(0, dragOffsetY.roundToInt()) }.zIndex(1f)
@@ -332,16 +332,20 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                                         found
                                     }
                                     if (cur >= 0) {
-                                        val target = (cur + (dragOffsetY / itemHeightPx).roundToInt())
-                                            .coerceIn(0, list.lastIndex)
-                                        if (target != cur) {
-                                            val newList = list.toMutableList()
-                                            val moved = newList.removeAt(cur)
-                                            newList.add(target, moved)
-                                            queueItems = newList
-                                            c.moveMediaItem(cur, target)
-                                            dragIndex = target
-                                            dragOffsetY -= (target - cur) * itemHeightPx
+                                        val visNow = currentVisibleIdxs
+                                        val viewCur = visNow.indexOf(cur)
+                                        if (viewCur >= 0) {
+                                            val viewTarget = (viewCur + (dragOffsetY / itemHeightPx).roundToInt()).coerceIn(0, visNow.lastIndex)
+                                            if (viewTarget != viewCur) {
+                                                val target = visNow[viewTarget]
+                                                val newList = list.toMutableList()
+                                                val moved = newList.removeAt(cur)
+                                                newList.add(target, moved)
+                                                queueItems = newList
+                                                c.moveMediaItem(cur, target)
+                                                dragIndex = target
+                                                dragOffsetY -= (viewTarget - viewCur) * itemHeightPx
+                                            }
                                         }
                                     }
                                     change.consume()
@@ -353,21 +357,29 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                     )
                 }
             }
+            if (hiddenIdxs.isNotEmpty()) {
+                item(key = "queue_hidden_header") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(hiddenSectionTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        Text(hiddenHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                itemsIndexed(hiddenIdxs) { _, gi ->
+                    val mi = queueItems[gi]
+                    Box(Modifier.alpha(0.45f)) {
+                        OrigSongRow(
+                            mediaItemToSongItem(mi), vm, controller, SongRowVariant.Menu, SUB_ARTIST_DURATION,
+                            onClick = {}, onOpen = onOpen, queueIndex = gi,
+                            selected = false, showPlayMenuItem = false, libraryContext = true
+                        )
+                    }
+                }
+            }
         }
     }
     if (showSaveQueue) {
-        val items = queueItems.map { mi ->
-            val (src, rawId) = SongItem.fromMediaId(mi.mediaId)
-            SongItem(
-                id = rawId,
-                title = mi.mediaMetadata.title?.toString() ?: mi.mediaId,
-                artists = com.github.nothing3963.music.db.artistRefsFrom(mi.mediaMetadata.artist?.toString()),
-                album = mi.mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() }?.let { AlbumRef(null, it) },
-                thumbnailUrl = mi.mediaMetadata.artworkUri?.toString(),
-                source = src,
-                artistText = com.github.nothing3963.music.db.normalizeArtistText(mi.mediaMetadata.artist?.toString())
-            )
-        }
+        val items = visibleItems.map { mediaItemToSongItem(it) }
         SaveToPlaylistDialog(vm, items) { showSaveQueue = false }
     }
 }

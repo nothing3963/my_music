@@ -1,6 +1,8 @@
 package com.github.nothing3963.music.service
 
 import android.content.Context
+import android.net.Uri
+import android.util.Log
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.db.MusicDatabase
 import com.github.nothing3963.music.db.dbKeyOf
@@ -8,13 +10,16 @@ import com.github.nothing3963.music.db.entities.DownloadedSong
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.playback.Mp3TagWriter
 import com.github.nothing3963.music.playback.StreamResolver
-import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.utils.Prefs
+import com.github.nothing3963.music.vm.AppViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 
 /** Outcome of one download attempt (mirrors the ViewModel-facing enum). */
 typealias DownloadOutcome = AppViewModel.DownloadOutcome
@@ -104,15 +109,15 @@ class DownloadService(
                     coverBytes
                 )
             } catch (e: Exception) {
-                android.util.Log.w("MyMusic", "tag fill failed", e)
+                Log.w("MyMusic", "tag fill failed", e)
             }
             db.miscDao().insertDownloaded(DownloadedSong(id = item.mediaId().hashCode(), songId = savedKey))
             db.songDao().getById(savedKey)?.let { db.songDao().update(it.copy(downloadState = 2, modifyDate = System.currentTimeMillis())) }
             DownloadOutcome.DONE
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("MyMusic", "download failed", e)
+            Log.w("MyMusic", "download failed", e)
             DownloadOutcome.FAILED
         }
     }
@@ -120,10 +125,10 @@ class DownloadService(
     /** Cover bytes for ID3 APIC embedding (http or MediaStore content uri), capped at 2 MB. */
     fun fetchCoverBytes(url: String?): ByteArray? {
         if (url.isNullOrBlank()) return null
-        fun readLimited(input: java.io.InputStream?): ByteArray? {
+        fun readLimited(input: InputStream?): ByteArray? {
             if (input == null) return null
             return input.use { ins ->
-                val out = java.io.ByteArrayOutputStream()
+                val out = ByteArrayOutputStream()
                 val buf = ByteArray(8192)
                 var total = 0
                 while (true) {
@@ -142,7 +147,7 @@ class DownloadService(
                     if (!resp.isSuccessful) null else readLimited(resp.body?.byteStream())
                 }
                 url.startsWith("content://") -> readLimited(
-                    context.contentResolver.openInputStream(android.net.Uri.parse(url))
+                    context.contentResolver.openInputStream(Uri.parse(url))
                 )
                 else -> null
             }

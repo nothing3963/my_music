@@ -73,9 +73,6 @@
     <string name="trending_searches">Trending Searches</string>
     <string name="no_results">No results found</string>
     <string name="load_more">Load More</string>
-    <string name="src_kuwo">Kuwo</string>
-    <string name="src_kugou">Kugou</string>
-    <string name="src_netease">NetEase</string>
     <string name="switch_source">Switch Source</string>
     <string name="lyrics">Lyrics</string>
     <string name="sleep_timer">Sleep Timer</string>
@@ -130,7 +127,21 @@
     <string name="playlist_origin_fmt">From %1$s</string>
     <string name="untitled_playlist">Untitled playlist</string>
     <string name="imported_playlist">Imported playlist</string>
-    <string name="imported_playlist_id_fmt">Imported playlist %1$s</string>
+  <string name="imported_playlist_id_fmt">Imported playlist %1$s</string>
+  <string name="import_playlist_title">Import Playlist</string>
+  <string name="import_howto_title">💡 How to get a playlist link?</string>
+  <string-array name="import_steps">
+    <item>1. Open a supported third-party music app</item>
+    <item>2. Find the playlist you want to import</item>
+    <item>3. Tap the Share button</item>
+    <item>4. Choose Copy Link</item>
+    <item>5. Paste the link into the field below</item>
+  </string-array>
+  <string name="import_supported_platforms">🎵 Supported Platforms</string>
+  <string name="import_link_hint">Playlist link</string>
+  <string name="import_paste_link">Paste Link</string>
+  <string name="import_unrecognized">Could not recognize this link (Kuwo, NetEase, QQ, YouTube, and Kugou playlist links are supported)</string>
+  <string name="import_in_progress">Importing…</string>
     <string name="unknown_song">Unknown song</string>
     <string name="home_hot_search_query">latest hot songs</string>
     <string name="download_file_exists_title">File already exists</string>
@@ -262,6 +273,8 @@
     <string name="playlist_id_fmt">Playlist ID: %1$s</string>
     <string name="ranking_id_fmt">Chart ID: %1$s</string>
     <string name="song_count_unit">%1$d songs</string>
+    <string name="queue_hidden_section">Hidden (source off)</string>
+    <string name="queue_hidden_hint">Turn the matching source back on to restore these songs</string>
     <string name="app_icon_title">App Icon</string>
     <string name="follow_system">Follow system</string>
     <string name="icon_default">Default</string>

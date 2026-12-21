@@ -2,6 +2,11 @@ package com.github.nothing3963.music.service
 
 import com.github.nothing3963.music.db.normalizeKeyPart
 import com.github.nothing3963.music.models.SongItem
+import com.github.nothing3963.music.network.KugouDescriptor
+import com.github.nothing3963.music.network.KuwoDescriptor
+import com.github.nothing3963.music.network.NetEaseDescriptor
+import com.github.nothing3963.music.network.QqDescriptor
+import com.github.nothing3963.music.network.YoutubeDescriptor
 import java.io.File
 
 /** MediaStore may encode multi-disc tracks as disc*1000 + track. */
@@ -67,53 +72,16 @@ fun uniqueDownloadFile(dir: File, desiredName: String): File {
 }
 
 /** Extracts a NetEase playlist id from a share URL (music.163.com / 163cn.tv short link target). */
-fun extractNetEasePlaylistId(url: String): String? {
-    val lower = url.lowercase()
-    if (!lower.contains("163.com") && !lower.contains("163cn.tv")) return null
-    if (!lower.contains("playlist")) return null
-    return Regex("""playlist[/?#]*\?id=(\d+)|playlist/(\d+)|[?&]id=(\d+)""").find(url)?.let { m ->
-        listOfNotNull(m.groupValues.getOrNull(1), m.groupValues.getOrNull(2), m.groupValues.getOrNull(3))
-            .firstOrNull { it.isNotEmpty() }
-    }
-}
+fun extractNetEasePlaylistId(url: String): String? = NetEaseDescriptor.playlistIdExtractor(url)
 
 /** Extracts a QQ Music playlist (diss) id from a share URL. */
-fun extractQqPlaylistId(url: String): String? {
-    val lower = url.lowercase()
-    if (!lower.contains("qq.com")) return null
-    if (!lower.contains("playlist")) return null
-    return Regex("""playlist/(\d+)|[?&]id=(\d+)""").find(url)?.let { m ->
-        listOfNotNull(m.groupValues.getOrNull(1), m.groupValues.getOrNull(2))
-            .firstOrNull { it.isNotEmpty() }
-    }
-}
+fun extractQqPlaylistId(url: String): String? = QqDescriptor.playlistIdExtractor(url)
 
 /** Extracts a YouTube playlist id (list= parameter) from a share URL. */
-fun extractYtPlaylistId(url: String): String? {
-    val lower = url.lowercase()
-    if (!lower.contains("youtube.com") && !lower.contains("youtu.be")) return null
-    return Regex("""[?&]list=([A-Za-z0-9_-]+)""").find(url)?.groupValues?.get(1)
-        ?.takeIf { it.length >= 8 }
-}
+fun extractYtPlaylistId(url: String): String? = YoutubeDescriptor.playlistIdExtractor(url)
 
 /** Extracts a Kuwo playlist id from a Kuwo share URL/text, or a bare numeric id. */
-fun extractKuwoPlaylistId(url: String): String? {
-    val trimmed = url.trim()
-    if (trimmed.isNotEmpty() && trimmed.all { it.isDigit() }) return trimmed
-    // The host check and the [?&] boundary keep foreign links such as m.kugou.com's ?uid= from matching.
-    if (!trimmed.lowercase().contains("kuwo.cn")) return null
-    return Regex("(?i)(?:[?&])(?:playlistid|pid|id)=(\\d+)|/playlists?/(\\d+)")
-        .find(trimmed)?.let { m ->
-            // Unmatched groups surface as "" (not null), so skip blanks.
-            listOfNotNull(m.groupValues.getOrNull(1), m.groupValues.getOrNull(2))
-                .firstOrNull { it.isNotEmpty() }
-        }
-}
+fun extractKuwoPlaylistId(url: String): String? = KuwoDescriptor.playlistIdExtractor(url)
 
 /** Extracts a Kugou songlist gcid from a share URL (`m.kugou.com/songlist/gcid_...`). */
-fun extractKugouPlaylistId(url: String): String? {
-    val trimmed = url.trim()
-    if (!trimmed.lowercase().contains("kugou.com")) return null
-    return Regex("""songlist/(gcid_[A-Za-z0-9]+)""").find(trimmed)?.groupValues?.get(1)
-        ?: Regex("""[?&](?:gcid|global_collection_id)=([A-Za-z0-9_]+)""").find(trimmed)?.groupValues?.get(1)
-}
+fun extractKugouPlaylistId(url: String): String? = KugouDescriptor.playlistIdExtractor(url)

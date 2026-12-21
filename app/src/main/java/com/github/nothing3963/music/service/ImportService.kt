@@ -1,18 +1,17 @@
 package com.github.nothing3963.music.service
 
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.models.Source
-import com.github.nothing3963.music.network.KuwoClient
 import com.github.nothing3963.music.network.NetLog
-import com.github.nothing3963.music.playback.SourceClients
 import com.github.nothing3963.music.playback.StreamResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 
 /**
- * Playlist import from share URLs: id extraction delegates to [PureUtils],
- * Kuwo goes through the shared client directly, other sources through
- * [SourceService], and saving goes through [PlaylistService].
+ * Playlist import from share URLs: id extraction goes through the source
+ * plugin descriptors, detail loading through [SourceService], and saving
+ * through [PlaylistService].
  */
 class ImportService(
     private val sources: SourceService,
@@ -23,17 +22,17 @@ class ImportService(
     /** Import a Kuwo playlist by share URL/id into a local DB playlist. Returns new playlist id. */
     suspend fun importKuwoPlaylist(url: String): String? = withContext(Dispatchers.IO) {
         if (!sources.sourcesMasterOn()) return@withContext null
-        val pid = extractKuwoPlaylistId(url) ?: return@withContext null
+        val pid = StreamResolver.descriptorOf(Source.KUWO).playlistIdExtractor(url) ?: return@withContext null
         try {
-            val (info, songs) = SourceClients.find<KuwoClient>(StreamResolver.sources).getPlaylistDetail(pid)
+            val (info, songs) = sources.playlistDetail(Source.KUWO, pid, "")
             if (songs.isEmpty()) return@withContext null
+            val title = info?.title?.takeIf { it.isNotBlank() }
+                ?: localizedString(R.string.imported_playlist_id_fmt, arrayOf<Any>(pid))
             playlists.saveAsPlaylist(
-                info.title.ifBlank {
-                    localizedString(com.github.nothing3963.music.R.string.imported_playlist_id_fmt, arrayOf<Any>(pid))
-                },
+                title,
                 songs,
                 Source.KUWO to pid,
-                coverUrl = info.thumbnailUrl
+                coverUrl = info?.thumbnailUrl
             ).id
         } catch (e: Exception) {
             NetLog.log("import kuwo EXC ${e.javaClass.simpleName}: ${e.message}")
@@ -51,22 +50,14 @@ class ImportService(
             val detectOrder = listOf(Source.YOUTUBE, Source.NETEASE, Source.QQ, Source.KUWO, Source.KUGOU)
                 .filter { it in importable }
             val target = detectOrder.firstNotNullOfOrNull { src ->
-                val pid = when (src) {
-                    Source.YOUTUBE -> extractYtPlaylistId(resolved)
-                    Source.NETEASE -> extractNetEasePlaylistId(resolved)
-                    Source.QQ -> extractQqPlaylistId(resolved)
-                    Source.KUWO -> extractKuwoPlaylistId(resolved)
-                    Source.KUGOU -> extractKugouPlaylistId(resolved)
-                    else -> null
-                }
-                pid?.let { src to it }
+                StreamResolver.descriptorOf(src).playlistIdExtractor(resolved)?.let { src to it }
             } ?: return@withContext null
             if (target.first == Source.KUWO) return@withContext importKuwoPlaylist(trimmed)
             val (info, songs) = sources.playlistDetail(target.first, target.second, "")
             if (songs.isEmpty()) return@withContext null
             playlists.saveAsPlaylist(
                 info?.title?.takeIf { it.isNotBlank() }
-                    ?: localizedString(com.github.nothing3963.music.R.string.imported_playlist, emptyArray()),
+                    ?: localizedString(R.string.imported_playlist, emptyArray()),
                 songs,
                 target.first to target.second,
                 coverUrl = info?.thumbnailUrl

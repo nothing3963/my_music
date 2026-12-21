@@ -17,3 +17,9 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'MyMusic'
 include ':app'
+include ':plugins:source-api'
+include ':plugins:source-kuwo'
+include ':plugins:source-youtube'
+include ':plugins:source-kugou'
+include ':plugins:source-qq'
+include ':plugins:source-netease'

@@ -5,7 +5,6 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import com.github.nothing3963.music.db.entities.Album
@@ -16,6 +15,8 @@ import com.github.nothing3963.music.db.entities.Event
 import com.github.nothing3963.music.db.entities.Format
 import com.github.nothing3963.music.db.entities.Lyrics
 import com.github.nothing3963.music.db.entities.Playlist
+import com.github.nothing3963.music.db.entities.PlaylistSongMap
+import com.github.nothing3963.music.db.entities.RelatedSongMap
 import com.github.nothing3963.music.db.entities.SearchHistory
 import com.github.nothing3963.music.db.entities.Song
 import com.github.nothing3963.music.db.entities.SongAlbumMap
@@ -175,7 +176,7 @@ interface PlaylistDao {
     fun observeSongsLocal(playlistId: String): Flow<List<Song>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun addSongs(maps: List<com.github.nothing3963.music.db.entities.PlaylistSongMap>)
+    suspend fun addSongs(maps: List<PlaylistSongMap>)
 
     @Query("DELETE FROM playlist_song_map WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeSong(playlistId: String, songId: String)
@@ -300,13 +301,13 @@ interface MiscDao {
 @Dao
 interface MapDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSongArtists(maps: List<com.github.nothing3963.music.db.entities.SongArtistMap>)
+    suspend fun insertSongArtists(maps: List<SongArtistMap>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSongAlbums(maps: List<com.github.nothing3963.music.db.entities.SongAlbumMap>)
+    suspend fun insertSongAlbums(maps: List<SongAlbumMap>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAlbumArtists(maps: List<com.github.nothing3963.music.db.entities.AlbumArtistMap>)
+    suspend fun insertAlbumArtists(maps: List<AlbumArtistMap>)
 
     @Query("SELECT * FROM song_artist_map")
     suspend fun allSongArtistMaps(): List<SongArtistMap>
@@ -327,7 +328,7 @@ interface MapDao {
     suspend fun clearAlbumArtists()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertRelated(maps: List<com.github.nothing3963.music.db.entities.RelatedSongMap>)
+    suspend fun insertRelated(maps: List<RelatedSongMap>)
 
     @Query("SELECT artist.* FROM artist JOIN song_artist_map ON artist.id = song_artist_map.artistId WHERE song_artist_map.songId = :songId ORDER BY song_artist_map.position ASC")
     suspend fun artistsOfSong(songId: String): List<Artist>

@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.audiofx.Equalizer
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.utils.Prefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,7 +162,7 @@ object EqualizerManager {
                     delay(20)
                 }
                 onDone?.invoke()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             }
         }

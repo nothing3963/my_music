@@ -1,15 +1,14 @@
 package com.github.nothing3963.music.vm
 
 import android.app.Application
+import android.content.IntentSender
 import android.content.res.Configuration
-import android.os.Environment
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.nothing3963.music.App
 import com.github.nothing3963.music.constants.Settings
-import com.github.nothing3963.music.network.InnertubeClient
-import com.github.nothing3963.music.playback.SourceClients
+import com.github.nothing3963.music.playback.SessionBridge
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.service.DownloadService
 import com.github.nothing3963.music.service.HistoryService
@@ -59,11 +58,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             val visitor = Prefs.readAsync(getApplication(), Settings.VisitorData, "")
-            StreamResolver.sources.mapNotNull { it.session }.forEach { it.load(getApplication()) }
-            val innertube = SourceClients.find<InnertubeClient>(StreamResolver.sources)
-            innertube.visitorData = visitor.takeIf { it.isNotBlank() } ?: innertube.visitorData
+            StreamResolver.sources.mapNotNull { it.session }.forEach { SessionBridge.load(it, getApplication()) }
+            StreamResolver.applyVisitorData(visitor.takeIf { it.isNotBlank() })
             StreamResolver.ensureVisitorData()
-            val fetched = innertube.visitorData
+            val fetched = StreamResolver.visitorData()
             if (!fetched.isNullOrBlank()) Prefs.write(getApplication(), Settings.VisitorData, fetched)
             StreamResolver.applyProxyFromPrefs(getApplication())
             refreshSourceConfig()
@@ -78,7 +76,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     sealed interface LocalDeleteResult {
         data object Deleted : LocalDeleteResult
-        data class NeedsConsent(val sender: android.content.IntentSender) : LocalDeleteResult
+        data class NeedsConsent(val sender: IntentSender) : LocalDeleteResult
         data object Failed : LocalDeleteResult
     }
 

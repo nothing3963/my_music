@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Project-wide acceptance of Media3's unstable API marker. PlayerScreen
+         already carries an explicit @OptIn(UnstableApi::class) at the
+         function level; this option silences the remaining per-site
+         UnsafeOptInUsageError reports on the handful of call sites inside
+         that opted-in composable (audioSessionId / Format.bitrate). -->
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.media3.common.util.UnstableApi" />
+    </issue>
+</lint>

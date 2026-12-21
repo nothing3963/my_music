@@ -45,20 +45,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import coil3.compose.AsyncImage
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.db.SongArtistRow
+import com.github.nothing3963.music.db.entities.Album
 import com.github.nothing3963.music.models.AlbumInfo
 import com.github.nothing3963.music.models.ArtistInfo
+import com.github.nothing3963.music.models.ArtistRef
 import com.github.nothing3963.music.models.PlaylistInfo
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
+import com.github.nothing3963.music.network.ALL_SOURCES
+import com.github.nothing3963.music.network.formatSources
+import com.github.nothing3963.music.network.parseSourceSet
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.vm.addToPlaylist
@@ -88,7 +95,7 @@ fun OrigDetailScreen(
     syncPlaylistId: String? = null,
     coverUrl: String? = null,
     overflowExtra: (() -> Unit)? = null,
-    overflowExtraLabelRes: Int = com.github.nothing3963.music.R.string.add_artist_blacklist,
+    overflowExtraLabelRes: Int = R.string.add_artist_blacklist,
     onEditTitle: (() -> Unit)? = null,
     onRemoveSongFromPlaylist: ((SongItem) -> Unit)? = null,
     filterable: Boolean = false,
@@ -150,7 +157,7 @@ fun OrigDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (onEditTitle != null) {
-                            IconButton(onClick = onEditTitle) { Icon(Icons.Filled.Edit, stringResource(com.github.nothing3963.music.R.string.rename_playlist)) }
+                            IconButton(onClick = onEditTitle) { Icon(Icons.Filled.Edit, stringResource(R.string.rename_playlist)) }
                         }
                     }
                     subtitle1?.let { Spacer(Modifier.height(10.dp)); Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -204,11 +211,11 @@ fun OrigDetailScreen(
             }
         } else if (songs.isEmpty()) {
             item {
-                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(com.github.nothing3963.music.R.string.no_songs_yet)) }
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_songs_yet)) }
             }
         } else if (visibleSongs.isEmpty()) {
             item {
-                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(com.github.nothing3963.music.R.string.no_results)) }
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_results)) }
             }
         } else {
             itemsIndexed(visibleSongs) { i, item ->
@@ -230,7 +237,7 @@ fun OrigDetailScreen(
             item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                     if (loadingMore) CircularProgressIndicator()
-                    else TextButton(onClick = { onLoadMore?.invoke() }) { Text(stringResource(com.github.nothing3963.music.R.string.load_more)) }
+                    else TextButton(onClick = { onLoadMore?.invoke() }) { Text(stringResource(R.string.load_more)) }
                 }
             }
         }
@@ -257,16 +264,16 @@ fun AlbumScreen(vm: AppViewModel, albumId: String, controller: MediaController?,
     OrigDetailScreen(
         vm, controller,
         headerImage = state?.first?.thumbnailUrl,
-        title = state?.first?.title ?: stringResource(com.github.nothing3963.music.R.string.albums),
+        title = state?.first?.title ?: stringResource(R.string.albums),
         subtitle1 = null,
-        subtitle2 = state?.let { stringResource(com.github.nothing3963.music.R.string.song_count_fmt, it.second.size) },
+        subtitle2 = state?.let { stringResource(R.string.song_count_fmt, it.second.size) },
         songs = state?.second ?: emptyList(),
         loading = state == null && !failed, failed = failed,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.fail_album), errorLine2 = null,
+        errorLine1 = stringResource(R.string.fail_album), errorLine2 = null,
         onPlayList = onPlayList, onOpen = onOpen,
-        saveTitle = state?.first?.title ?: stringResource(com.github.nothing3963.music.R.string.albums),
+        saveTitle = state?.first?.title ?: stringResource(R.string.albums),
         overflowExtra = { showDetails = true },
-        overflowExtraLabelRes = com.github.nothing3963.music.R.string.album_details
+        overflowExtraLabelRes = R.string.album_details
     )
     if (showDetails) AlbumDetailsDialog(info = state?.first, onDismiss = { showDetails = false })
 }
@@ -316,16 +323,16 @@ fun SourcePlaylistScreen(vm: AppViewModel, source: Source, playlistId: String, r
             r
         } catch (e: Exception) { failed = true; null }
     }
-    val title = state?.first?.title ?: routeTitle ?: stringResource(com.github.nothing3963.music.R.string.playlist_details)
+    val title = state?.first?.title ?: routeTitle ?: stringResource(R.string.playlist_details)
     OrigDetailScreen(
         vm, controller,
         headerImage = state?.first?.thumbnailUrl,
         title = title,
-        subtitle1 = state?.let { stringResource(com.github.nothing3963.music.R.string.playlist_contains_fmt, it.second.size) },
-        subtitle2 = state?.let { stringResource(com.github.nothing3963.music.R.string.song_count_fmt, it.second.size) },
+        subtitle1 = state?.let { stringResource(R.string.playlist_contains_fmt, it.second.size) },
+        subtitle2 = state?.let { stringResource(R.string.song_count_fmt, it.second.size) },
         songs = state?.second ?: emptyList(),
         loading = state == null && !failed, failed = failed,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.fail_playlist), errorLine2 = stringResource(com.github.nothing3963.music.R.string.playlist_id_fmt, playlistId),
+        errorLine1 = stringResource(R.string.fail_playlist), errorLine2 = stringResource(R.string.playlist_id_fmt, playlistId),
         onPlayList = onPlayList, onOpen = onOpen,
         saveTitle = title,
         origin = source to playlistId,
@@ -349,14 +356,14 @@ fun RankingScreen(vm: AppViewModel, source: Source, rankingId: String, routeTitl
     OrigDetailScreen(
         vm, controller,
         headerImage = routeThumbnailUrl ?: songs.firstOrNull()?.thumbnailUrl,
-        title = routeTitle ?: stringResource(com.github.nothing3963.music.R.string.chart),
+        title = routeTitle ?: stringResource(R.string.chart),
         subtitle1 = null,
-        subtitle2 = if (songs.isNotEmpty()) stringResource(com.github.nothing3963.music.R.string.song_count_fmt, songs.size) else null,
+        subtitle2 = if (songs.isNotEmpty()) stringResource(R.string.song_count_fmt, songs.size) else null,
         songs = songs,
         loading = songs.isEmpty() && !failed, failed = failed,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.fail_ranking), errorLine2 = stringResource(com.github.nothing3963.music.R.string.ranking_id_fmt, rankingId),
+        errorLine1 = stringResource(R.string.fail_ranking), errorLine2 = stringResource(R.string.ranking_id_fmt, rankingId),
         onPlayList = onPlayList, onOpen = onOpen,
-        saveTitle = routeTitle ?: stringResource(com.github.nothing3963.music.R.string.chart),
+        saveTitle = routeTitle ?: stringResource(R.string.chart),
         coverUrl = routeThumbnailUrl,
         filterable = true
     )
@@ -504,15 +511,15 @@ fun PagedArtistSongsScreen(
         subtitle2 = run {
             val knownTotal = (total ?: totalOverride)?.takeIf { it > 0 }
             when {
-                knownTotal != null -> stringResource(com.github.nothing3963.music.R.string.song_count_progress_fmt, songs.size, knownTotal)
-                songs.isNotEmpty() -> stringResource(com.github.nothing3963.music.R.string.song_count_fmt, songs.size)
+                knownTotal != null -> stringResource(R.string.song_count_progress_fmt, songs.size, knownTotal)
+                songs.isNotEmpty() -> stringResource(R.string.song_count_fmt, songs.size)
                 else -> null
             }
         },
         songs = songs,
         loading = songs.isEmpty() && !failed,
         failed = failed,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.fail_artist_songs),
+        errorLine1 = stringResource(R.string.fail_artist_songs),
         errorLine2 = null,
         onPlayList = onPlayList,
         onOpen = onOpen,
@@ -552,7 +559,7 @@ fun LibraryAlbumScreen(
 ) {
     val ctx = LocalContext.current
     val sourcesMasterOn by Prefs.flow(ctx, Settings.SourcesMasterEnabled, true).collectAsState(initial = true)
-    val albumRow by produceState<com.github.nothing3963.music.db.entities.Album?>(null, albumId) {
+    val albumRow by produceState<Album?>(null, albumId) {
         value = try { vm.db.albumDao().getById(albumId) } catch (e: Exception) { null }
     }
     val allSongs by (if (sourcesMasterOn) vm.db.songDao().observeAll() else vm.db.songDao().observeAllLocal())
@@ -566,17 +573,17 @@ fun LibraryAlbumScreen(
         value = vm.withArtistNames(dbSongs.map { it.toItem() })
     }
     val title = albumRow?.title?.takeIf { it.isNotBlank() }
-        ?: routeTitle ?: stringResource(com.github.nothing3963.music.R.string.albums)
+        ?: routeTitle ?: stringResource(R.string.albums)
     val cover = albumRow?.thumbnailUrl?.takeIf { it.isNotBlank() }
         ?: dbSongs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
     var showDetails by remember { mutableStateOf(false) }
     val albumArtistNames = com.github.nothing3963.music.db.splitArtistNames(albumRow?.artist.orEmpty())
         .ifEmpty { items.flatMap { it.artists }.map { it.name }.distinct() }
-    val albumInfo = com.github.nothing3963.music.models.AlbumInfo(
+    val albumInfo = AlbumInfo(
         id = albumId,
         title = title,
         artists = albumArtistNames
-            .map { com.github.nothing3963.music.models.ArtistRef(null, it) },
+            .map { ArtistRef(null, it) },
         year = albumRow?.year?.takeIf { it > 0 } ?: items.firstOrNull { it.releaseYear > 0 }?.releaseYear,
         thumbnailUrl = cover,
         songCount = items.size,
@@ -585,14 +592,14 @@ fun LibraryAlbumScreen(
     OrigDetailScreen(
         vm, controller,
         headerImage = cover, title = title, subtitle1 = null,
-        subtitle2 = if (items.isNotEmpty()) stringResource(com.github.nothing3963.music.R.string.song_count_fmt, items.size) else null,
+        subtitle2 = if (items.isNotEmpty()) stringResource(R.string.song_count_fmt, items.size) else null,
         songs = items, loading = false, failed = false,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.no_songs_yet), errorLine2 = null,
+        errorLine1 = stringResource(R.string.no_songs_yet), errorLine2 = null,
         onPlayList = onPlayList, onOpen = onOpen, saveTitle = title,
         hideSaveAsLocal = true, filterable = true,
         onExpandAll = { items },
         overflowExtra = { showDetails = true },
-        overflowExtraLabelRes = com.github.nothing3963.music.R.string.album_details,
+        overflowExtraLabelRes = R.string.album_details,
         libraryContext = true
     )
     if (showDetails) AlbumDetailsDialog(info = albumInfo, onDismiss = { showDetails = false })
@@ -604,7 +611,7 @@ fun LibraryArtistScreen(vm: AppViewModel, artistName: String, controller: MediaC
     val sourcesMasterOn by Prefs.flow(ctx, Settings.SourcesMasterEnabled, true).collectAsState(initial = true)
     val dbSongs by (if (sourcesMasterOn) vm.db.songDao().observeAll() else vm.db.songDao().observeAllLocal())
         .collectAsState(initial = emptyList())
-    val artistRows by produceState<List<com.github.nothing3963.music.db.SongArtistRow>>(emptyList()) {
+    val artistRows by produceState<List<SongArtistRow>>(emptyList()) {
         value = try { vm.db.mapDao().allSongArtists() } catch (e: Exception) { emptyList() }
     }
     val songIds = artistRows.filter { it.artistName.equals(artistName, ignoreCase = true) }.map { it.songId }.toSet()
@@ -615,9 +622,9 @@ fun LibraryArtistScreen(vm: AppViewModel, artistName: String, controller: MediaC
     OrigDetailScreen(
         vm, controller,
         headerImage = thumb, title = artistName, subtitle1 = null,
-        subtitle2 = stringResource(com.github.nothing3963.music.R.string.song_count_fmt, items.size),
+        subtitle2 = stringResource(R.string.song_count_fmt, items.size),
         songs = items, loading = false, failed = false,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.artists_empty), errorLine2 = null,
+        errorLine1 = stringResource(R.string.artists_empty), errorLine2 = null,
         onPlayList = onPlayList, onOpen = onOpen, saveTitle = artistName,
         hideSaveAsLocal = true, filterable = true,
         onExpandAll = { items },
@@ -632,6 +639,10 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
     var showRename by remember { mutableStateOf(false) }
     var showAddSongs by remember { mutableStateOf(false) }
     val sourcesMasterOn by Prefs.flow(ctx, Settings.SourcesMasterEnabled, true).collectAsState(initial = true)
+    // Effective enabled sources; a disabled origin source hides the sync
+    // action (its plugin is unloaded — PlaylistService also guards the sync).
+    val globalEnabledRaw by Prefs.flow(ctx, Settings.SourceGlobalEnabled, formatSources(ALL_SOURCES.toSet())).collectAsState(initial = formatSources(ALL_SOURCES.toSet()))
+    val globalEnabled = if (sourcesMasterOn) parseSourceSet(globalEnabledRaw, ALL_SOURCES.toSet()) else emptySet()
     val songs by (if (sourcesMasterOn) vm.db.playlistDao().observeSongs(playlistId) else vm.db.playlistDao().observeSongsLocal(playlistId))
         .collectAsState(initial = emptyList())
     val items by produceState(songs.map { it.toItem() }, songs) {
@@ -640,7 +651,7 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
     val playlists by vm.db.playlistDao().observeAll().collectAsState(initial = emptyList())
     val currentPlaylist = playlists.firstOrNull { it.id == playlistId }
     val displayName = currentPlaylist?.name?.takeIf { it.isNotBlank() } ?: name
-    val canSync = sourcesMasterOn && !currentPlaylist?.originSource.isNullOrBlank() &&
+    val canSync = currentPlaylist?.originSource in globalEnabled.map { it.name } &&
         !currentPlaylist?.originId.isNullOrBlank()
     val originLabel = sourceLabelOf(currentPlaylist?.originSource)
     OrigDetailScreen(
@@ -648,8 +659,8 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
         headerImage = currentPlaylist?.thumbnailUrl?.takeIf { it.isNotBlank() }
             ?: songs.firstOrNull()?.thumbnailUrl,
         title = displayName,
-        subtitle1 = originLabel?.let { stringResource(com.github.nothing3963.music.R.string.playlist_origin_fmt, it) },
-        subtitle2 = if (items.isNotEmpty()) stringResource(com.github.nothing3963.music.R.string.song_count_fmt, items.size) else null,
+        subtitle1 = originLabel?.let { stringResource(R.string.playlist_origin_fmt, it) },
+        subtitle2 = if (items.isNotEmpty()) stringResource(R.string.song_count_fmt, items.size) else null,
         songs = items,
         loading = false, failed = false,
         errorLine1 = "歌单为空", errorLine2 = null,
@@ -658,7 +669,7 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
         hideSaveAsLocal = true,
         syncPlaylistId = playlistId.takeIf { canSync },
         overflowExtra = { showAddSongs = true },
-        overflowExtraLabelRes = com.github.nothing3963.music.R.string.add_songs_to_playlist,
+        overflowExtraLabelRes = R.string.add_songs_to_playlist,
         onEditTitle = { showRename = true },
         onRemoveSongFromPlaylist = { item ->
             scope.launch(Dispatchers.IO) { vm.removeSongFromPlaylist(playlistId, item) }
@@ -670,15 +681,15 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
         var draft by remember(displayName) { mutableStateOf(displayName) }
         AlertDialog(
             onDismissRequest = { showRename = false },
-            title = { Text(stringResource(com.github.nothing3963.music.R.string.rename_playlist)) },
-            text = { OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text(stringResource(com.github.nothing3963.music.R.string.playlist_name)) }, singleLine = true) },
+            title = { Text(stringResource(R.string.rename_playlist)) },
+            text = { OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text(stringResource(R.string.playlist_name)) }, singleLine = true) },
             confirmButton = {
                 TextButton(enabled = draft.isNotBlank(), onClick = {
                     scope.launch(Dispatchers.IO) { vm.renamePlaylist(playlistId, draft.trim()) }
                     showRename = false
-                }) { Text(stringResource(com.github.nothing3963.music.R.string.save)) }
+                }) { Text(stringResource(R.string.save)) }
             },
-            dismissButton = { TextButton(onClick = { showRename = false }) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+            dismissButton = { TextButton(onClick = { showRename = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
     if (showAddSongs) {
@@ -704,18 +715,18 @@ fun AddSongsToPlaylistDialog(vm: AppViewModel, playlistId: String, existingKeys:
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(com.github.nothing3963.music.R.string.add_songs_to_playlist)) },
+        title = { Text(stringResource(R.string.add_songs_to_playlist)) },
         text = {
             Column {
                 OutlinedTextField(
                     value = filter, onValueChange = { filter = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(stringResource(com.github.nothing3963.music.R.string.search_library_hint)) },
+                    placeholder = { Text(stringResource(R.string.search_library_hint)) },
                     singleLine = true, shape = RoundedCornerShape(28.dp)
                 )
                 Spacer(Modifier.height(8.dp))
                 if (filtered.isEmpty()) {
-                    Text(stringResource(com.github.nothing3963.music.R.string.no_songs_to_add), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.no_songs_to_add), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
                         items(filtered) { s ->
@@ -749,9 +760,9 @@ fun AddSongsToPlaylistDialog(vm: AppViewModel, playlistId: String, existingKeys:
                     scope.launch(Dispatchers.IO) { vm.addToPlaylist(playlistId, toAdd) }
                     onDismiss()
                 }
-            ) { Text(stringResource(com.github.nothing3963.music.R.string.add_songs_to_playlist) + if (selected.isNotEmpty()) " (${selected.size})" else "") }
+            ) { Text(stringResource(R.string.add_songs_to_playlist) + if (selected.isNotEmpty()) " (${selected.size})" else "") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(com.github.nothing3963.music.R.string.cancel)) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
     )
 }
 
@@ -781,15 +792,15 @@ fun QqAlbumScreen(vm: AppViewModel, albumMid: String, routeTitle: String?, contr
     OrigDetailScreen(
         vm, controller,
         headerImage = state?.first?.thumbnailUrl,
-        title = state?.first?.title ?: routeTitle ?: stringResource(com.github.nothing3963.music.R.string.albums),
+        title = state?.first?.title ?: routeTitle ?: stringResource(R.string.albums),
         subtitle1 = null,
-        subtitle2 = if (songs.isNotEmpty()) stringResource(com.github.nothing3963.music.R.string.song_count_fmt, songs.size) else null,
+        subtitle2 = if (songs.isNotEmpty()) stringResource(R.string.song_count_fmt, songs.size) else null,
         songs = songs, loading = state == null && !failed, failed = failed,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.fail_album), errorLine2 = null,
+        errorLine1 = stringResource(R.string.fail_album), errorLine2 = null,
         onPlayList = onPlayList, onOpen = onOpen,
-        saveTitle = state?.first?.title ?: routeTitle ?: stringResource(com.github.nothing3963.music.R.string.albums),
+        saveTitle = state?.first?.title ?: routeTitle ?: stringResource(R.string.albums),
         overflowExtra = { showDetails = true },
-        overflowExtraLabelRes = com.github.nothing3963.music.R.string.album_details
+        overflowExtraLabelRes = R.string.album_details
     )
     if (showDetails) AlbumDetailsDialog(info = state?.first, onDismiss = { showDetails = false })
 }
@@ -813,16 +824,16 @@ fun NetEaseAlbumScreen(vm: AppViewModel, albumId: String, routeTitle: String?, c
     OrigDetailScreen(
         vm, controller,
         headerImage = state?.first?.thumbnailUrl,
-        title = state?.first?.title ?: routeTitle ?: stringResource(com.github.nothing3963.music.R.string.albums),
+        title = state?.first?.title ?: routeTitle ?: stringResource(R.string.albums),
         subtitle1 = null,
-        subtitle2 = state?.let { stringResource(com.github.nothing3963.music.R.string.song_count_fmt, it.second.size) },
+        subtitle2 = state?.let { stringResource(R.string.song_count_fmt, it.second.size) },
         songs = state?.second ?: emptyList(),
         loading = state == null && !failed, failed = failed,
-        errorLine1 = stringResource(com.github.nothing3963.music.R.string.fail_album), errorLine2 = null,
+        errorLine1 = stringResource(R.string.fail_album), errorLine2 = null,
         onPlayList = onPlayList, onOpen = onOpen,
-        saveTitle = state?.first?.title ?: routeTitle ?: stringResource(com.github.nothing3963.music.R.string.albums),
+        saveTitle = state?.first?.title ?: routeTitle ?: stringResource(R.string.albums),
         overflowExtra = { showDetails = true },
-        overflowExtraLabelRes = com.github.nothing3963.music.R.string.album_details
+        overflowExtraLabelRes = R.string.album_details
     )
     if (showDetails) AlbumDetailsDialog(info = state?.first, onDismiss = { showDetails = false })
 }

@@ -1,7 +1,6 @@
 package com.github.nothing3963.music.network
 
 import com.github.nothing3963.music.models.Source
-import com.github.nothing3963.music.playback.SourceClients
 import com.github.nothing3963.music.playback.StreamResolver
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -160,8 +159,8 @@ class SongSourceTest {
             bySource.keys
         )
         // No adapter layer: registry entries are the client instances.
-        assertSame(SourceClients.find<KuwoClient>(StreamResolver.sources), StreamResolver.sourceOf(Source.KUWO))
-        assertSame(SourceClients.find<InnertubeClient>(StreamResolver.sources), StreamResolver.sourceOf(Source.YOUTUBE))
+        assertSame(StreamResolver.sourceOf(Source.KUWO), StreamResolver.sources.first { it.source == Source.KUWO })
+        assertSame(StreamResolver.sourceOf(Source.YOUTUBE), StreamResolver.sources.first { it.source == Source.YOUTUBE })
         assertTrue(StreamResolver.sourceOf(Source.QQ) is QQClient)
         assertTrue(Capability.ALBUMS in bySource.getValue(Source.QQ).capabilities)
         assertTrue(Capability.ALBUMS !in bySource.getValue(Source.KUWO).capabilities)

@@ -1,9 +1,12 @@
 package com.github.nothing3963.music.playback
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.utils.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -11,8 +14,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import com.github.nothing3963.music.constants.Settings
-import com.github.nothing3963.music.utils.Prefs
 
 /**
  * Local cache of artwork images as downscaled JPEG bytes.
@@ -32,7 +33,7 @@ object ArtworkCache {
     private const val MAX_DISK_FILES = 200
 
     @Volatile private var dir: File? = null
-    @Volatile private var contentResolver: android.content.ContentResolver? = null
+    @Volatile private var contentResolver: ContentResolver? = null
     @Volatile private var appContext: Context? = null
     private val memory = ConcurrentHashMap<String, ByteArray>()
 

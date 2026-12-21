@@ -1,6 +1,7 @@
 package com.github.nothing3963.music.db.entities
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -115,11 +116,11 @@ data class Lyrics(
 @Entity(
     tableName = "event",
     foreignKeys = [
-        androidx.room.ForeignKey(
+        ForeignKey(
             entity = Song::class,
             parentColumns = ["id"],
             childColumns = ["songId"],
-            onDelete = androidx.room.ForeignKey.CASCADE
+            onDelete = ForeignKey.CASCADE
         )
     ],
     indices = [Index(value = ["songId"])]
@@ -135,8 +136,8 @@ data class Event(
     tableName = "song_artist_map",
     primaryKeys = ["songId", "artistId"],
     foreignKeys = [
-        androidx.room.ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = androidx.room.ForeignKey.CASCADE),
-        androidx.room.ForeignKey(entity = Artist::class, parentColumns = ["id"], childColumns = ["artistId"], onDelete = androidx.room.ForeignKey.CASCADE)
+        ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Artist::class, parentColumns = ["id"], childColumns = ["artistId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index(value = ["artistId"]), Index(value = ["songId"])]
 )
@@ -150,8 +151,8 @@ data class SongArtistMap(
     tableName = "song_album_map",
     primaryKeys = ["songId", "albumId"],
     foreignKeys = [
-        androidx.room.ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = androidx.room.ForeignKey.CASCADE),
-        androidx.room.ForeignKey(entity = Album::class, parentColumns = ["id"], childColumns = ["albumId"], onDelete = androidx.room.ForeignKey.CASCADE)
+        ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Album::class, parentColumns = ["id"], childColumns = ["albumId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index(value = ["albumId"]), Index(value = ["songId"])]
 )
@@ -165,8 +166,8 @@ data class SongAlbumMap(
     tableName = "album_artist_map",
     primaryKeys = ["albumId", "artistId"],
     foreignKeys = [
-        androidx.room.ForeignKey(entity = Album::class, parentColumns = ["id"], childColumns = ["albumId"], onDelete = androidx.room.ForeignKey.CASCADE),
-        androidx.room.ForeignKey(entity = Artist::class, parentColumns = ["id"], childColumns = ["artistId"], onDelete = androidx.room.ForeignKey.CASCADE)
+        ForeignKey(entity = Album::class, parentColumns = ["id"], childColumns = ["albumId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Artist::class, parentColumns = ["id"], childColumns = ["artistId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index(value = ["albumId"]), Index(value = ["artistId"])]
 )
@@ -179,8 +180,8 @@ data class AlbumArtistMap(
 @Entity(
     tableName = "playlist_song_map",
     foreignKeys = [
-        androidx.room.ForeignKey(entity = Playlist::class, parentColumns = ["id"], childColumns = ["playlistId"], onDelete = androidx.room.ForeignKey.CASCADE),
-        androidx.room.ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = androidx.room.ForeignKey.CASCADE)
+        ForeignKey(entity = Playlist::class, parentColumns = ["id"], childColumns = ["playlistId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index(value = ["playlistId"]), Index(value = ["songId"])]
 )
@@ -194,8 +195,8 @@ data class PlaylistSongMap(
 @Entity(
     tableName = "related_song_map",
     foreignKeys = [
-        androidx.room.ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = androidx.room.ForeignKey.CASCADE),
-        androidx.room.ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["relatedSongId"], onDelete = androidx.room.ForeignKey.CASCADE)
+        ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["songId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Song::class, parentColumns = ["id"], childColumns = ["relatedSongId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index(value = ["songId"]), Index(value = ["relatedSongId"])]
 )

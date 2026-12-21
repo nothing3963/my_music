@@ -1,8 +1,7 @@
 package com.github.nothing3963.music.service
 
-import com.github.nothing3963.music.db.artistKey
 import com.github.nothing3963.music.db.albumKey
-import com.github.nothing3963.music.db.firstAlbumArtist
+import com.github.nothing3963.music.db.artistKey
 import com.github.nothing3963.music.db.entities.Album
 import com.github.nothing3963.music.db.entities.AlbumArtistMap
 import com.github.nothing3963.music.db.entities.Artist
@@ -10,9 +9,9 @@ import com.github.nothing3963.music.db.entities.Song
 import com.github.nothing3963.music.db.entities.SongAlbumMap
 import com.github.nothing3963.music.db.entities.SongArtistMap
 import com.github.nothing3963.music.db.entities.SourceSong
+import com.github.nothing3963.music.db.firstAlbumArtist
 import com.github.nothing3963.music.db.isMissingAlbum
 import com.github.nothing3963.music.db.mergeSourceIds
-import com.github.nothing3963.music.db.normalizeKeyPart
 import com.github.nothing3963.music.db.parseSourceIds
 import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER

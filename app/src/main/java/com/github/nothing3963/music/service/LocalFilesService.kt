@@ -1,6 +1,13 @@
 package com.github.nothing3963.music.service
 
+import android.annotation.SuppressLint
+import android.app.RecoverableSecurityException
 import android.content.Context
+import android.content.IntentSender
+import android.os.Build
+import android.net.Uri
+import android.provider.MediaStore
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.db.MusicDatabase
 import com.github.nothing3963.music.db.artistKey
@@ -13,7 +20,6 @@ import com.github.nothing3963.music.db.normalizeKeyPart
 import com.github.nothing3963.music.db.parseSourceIds
 import com.github.nothing3963.music.db.resolveExistingSong
 import com.github.nothing3963.music.models.AlbumRef
-import com.github.nothing3963.music.models.ArtistRef
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.NetLog
@@ -21,6 +27,7 @@ import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Local MediaStore files: listing, tag refresh, matching unmerged files,
@@ -39,29 +46,29 @@ class LocalFilesService(
     suspend fun localSongs(): List<SongItem> = withContext(Dispatchers.IO) {
         val minMb = Prefs.readAsync(context, Settings.LocalMinAudioSizeMb, "1").toIntOrNull() ?: 1
         val minSec = Prefs.readAsync(context, Settings.LocalMinDurationSec, "30").toIntOrNull() ?: 30
-        val unknownTitle = localizedString(com.github.nothing3963.music.R.string.unknown_song, emptyArray())
+        val unknownTitle = localizedString(R.string.unknown_song, emptyArray())
         val out = mutableListOf<SongItem>()
         try {
-            val uri = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             val proj = arrayOf(
-                android.provider.MediaStore.Audio.Media._ID,
-                android.provider.MediaStore.Audio.Media.TITLE,
-                android.provider.MediaStore.Audio.Media.ARTIST,
-                android.provider.MediaStore.Audio.Media.ALBUM,
-                android.provider.MediaStore.Audio.Media.ALBUM_ID,
-                android.provider.MediaStore.Audio.Media.DURATION,
-                android.provider.MediaStore.Audio.Media.SIZE,
-                android.provider.MediaStore.Audio.Media.DATE_ADDED
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.ALBUM,
+                MediaStore.Audio.Media.ALBUM_ID,
+                MediaStore.Audio.Media.DURATION,
+                MediaStore.Audio.Media.SIZE,
+                MediaStore.Audio.Media.DATE_ADDED
             )
-            context.contentResolver.query(uri, proj, null, null, android.provider.MediaStore.Audio.Media.TITLE + " ASC")?.use { c ->
-                val idI = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media._ID)
-                val titleI = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.TITLE)
-                val artistI = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.ARTIST)
-                val albumI = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.ALBUM)
-                val albumIdI = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.ALBUM_ID)
-                val durI = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.DURATION)
-                val sizeI = c.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.SIZE)
-                val dateAddedI = c.getColumnIndex(android.provider.MediaStore.Audio.Media.DATE_ADDED)
+            context.contentResolver.query(uri, proj, null, null, MediaStore.Audio.Media.TITLE + " ASC")?.use { c ->
+                val idI = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val albumIdI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                val durI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val sizeI = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                val dateAddedI = c.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
                 while (c.moveToNext()) {
                     if (!passesLocalMinSize(c.getLong(sizeI), minMb)) continue
                     if (!passesLocalMinDuration(c.getLong(durI), minSec)) continue
@@ -95,10 +102,10 @@ class LocalFilesService(
     /** File path + size of a local MediaStore song, for the info dialog. */
     suspend fun localFileMeta(item: SongItem): Pair<String, Long>? = withContext(Dispatchers.IO) {
         try {
-            val uri = android.net.Uri.withAppendedPath(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id)
+            val uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id)
             context.contentResolver.query(
                 uri,
-                arrayOf(android.provider.MediaStore.Audio.Media.DATA, android.provider.MediaStore.Audio.Media.SIZE),
+                arrayOf(MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.SIZE),
                 null, null, null
             )?.use { c ->
                 if (c.moveToFirst()) c.getString(0) to c.getLong(1) else null
@@ -126,8 +133,8 @@ class LocalFilesService(
             )?.id ?: row.id
             val thumb = try {
                 val albumId = context.contentResolver.query(
-                    android.net.Uri.withAppendedPath(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, localId),
-                    arrayOf(android.provider.MediaStore.Audio.Media.ALBUM_ID), null, null, null
+                    Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, localId),
+                    arrayOf(MediaStore.Audio.Media.ALBUM_ID), null, null, null
                 )?.use { c -> if (c.moveToFirst()) c.getLong(0) else 0L } ?: 0L
                 if (albumId > 0) "content://media/external/audio/albumart/$albumId" else null
             } catch (e: Exception) { null }
@@ -157,7 +164,7 @@ class LocalFilesService(
             }
             // Store the local file's own tag data for the local source tab.
             val fileSize = if (tag.size > 0) tag.size else try {
-                java.io.File(tag.path ?: "").takeIf { it.isFile }?.length() ?: 0L
+                File(tag.path ?: "").takeIf { it.isFile }?.length() ?: 0L
             } catch (e: Exception) { 0L }
             library.storeSourceInfo(
                 key,
@@ -193,10 +200,10 @@ class LocalFilesService(
                 args.add(artist)
             }
             context.contentResolver.query(
-                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(
-                    android.provider.MediaStore.Audio.Media._ID,
-                    android.provider.MediaStore.Audio.Media.ALBUM
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.ALBUM
                 ),
                 selection.toString(), args.toTypedArray(), null
             )?.use { c ->
@@ -220,16 +227,28 @@ class LocalFilesService(
 
     /** Deletes the local file backing [item] (system consent flow on scoped storage). */
     suspend fun deleteLocalFile(item: SongItem): AppViewModel.LocalDeleteResult = withContext(Dispatchers.IO) {
-        val uri = android.net.Uri.withAppendedPath(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id)
+        val uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.id)
         try {
             val deleted = context.contentResolver.delete(uri, null, null)
             if (deleted > 0) AppViewModel.LocalDeleteResult.Deleted else AppViewModel.LocalDeleteResult.Failed
-        } catch (e: android.app.RecoverableSecurityException) {
-            AppViewModel.LocalDeleteResult.NeedsConsent(e.userAction.actionIntent.intentSender)
         } catch (e: Exception) {
-            AppViewModel.LocalDeleteResult.Failed
+            // RecoverableSecurityException (API 29) + RemoteAction (API 26)
+            // only exist on newer devices; older ones surface a plain failure.
+            val sender = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) recoverConsentSender(e) else null
+            if (sender != null) AppViewModel.LocalDeleteResult.NeedsConsent(sender)
+            else AppViewModel.LocalDeleteResult.Failed
         }
     }
+
+    /** Guarantee-friendly route to the consent intent embedded by the
+     *  platform. API 29+ only; `RemoteAction` is API 26+, so the `when`
+     *  branch is unreachable below API 29. */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private fun recoverConsentSender(e: Exception): IntentSender? {
+        val rse = e as? RecoverableSecurityException ?: return null
+        return rse.userAction.actionIntent.intentSender
+    }
+
 
     /** Record a search query without duplicates: existing rows for the query are
      *  removed first (so it moves to the front), and any legacy duplicate rows

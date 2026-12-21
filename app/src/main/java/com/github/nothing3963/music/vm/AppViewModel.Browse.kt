@@ -23,6 +23,11 @@ internal suspend fun AppViewModel.kuwoHomeFill(): List<SongItem> = sources.kuwoH
 
 fun AppViewModel.songSource(source: Source): SongSource = sources.songSource(source)
 
+/** Loaded client or null when the source is unloaded (disabled). */
+fun AppViewModel.songSourceOrNull(source: Source): SongSource? = sources.songSourceOrNull(source)
+
+fun AppViewModel.isSourceLoaded(source: Source): Boolean = sources.isSourceLoaded(source)
+
 fun AppViewModel.sourceCapabilities(source: Source) = sources.sourceCapabilities(source)
 
 /** Current user source configuration (search/rankings/candidates + candidate order). */

@@ -45,7 +45,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.db.entities.Album
+import com.github.nothing3963.music.db.entities.SourceSong
 import com.github.nothing3963.music.models.AlbumInfo
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
@@ -62,6 +65,9 @@ import com.github.nothing3963.music.vm.refreshSongInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.github.nothing3963.music.db.entities.Song as DbSong
 
 @Composable
@@ -79,8 +85,8 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
     val albumInfo by produceState<AlbumInfo?>(null, showAlbumDialog, dbSong) {
         value = if (showAlbumDialog && sourcesMasterOn) vm.albumInfoFor(item) else null
     }
-    val refreshedStr = stringResource(com.github.nothing3963.music.R.string.song_info_refreshed)
-    val refreshFailedStr = stringResource(com.github.nothing3963.music.R.string.song_info_refresh_failed)
+    val refreshedStr = stringResource(R.string.song_info_refreshed)
+    val refreshFailedStr = stringResource(R.string.song_info_refresh_failed)
     val dbArtistNames by produceState("", dbSong?.id, dbSong?.modifyDate) {
         value = dbSong?.id?.let { id ->
             try { vm.db.mapDao().artistsOfSong(id).joinToString(", ") { it.name } } catch (e: Exception) { "" }
@@ -125,7 +131,7 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
     val activeRid = activeSource?.let {
         if (it == Source.LOCAL) localMediaId.orEmpty() else sourceIdsMap[it.name].orEmpty()
     }.orEmpty()
-    val storedSources by produceState<Map<String, com.github.nothing3963.music.db.entities.SourceSong>>(emptyMap(), dbSong?.id, infoRefreshTick, localMediaId) {
+    val storedSources by produceState<Map<String, SourceSong>>(emptyMap(), dbSong?.id, infoRefreshTick, localMediaId) {
         val id = dbSong?.id ?: com.github.nothing3963.music.db.dbKeyOf(item)
         value = try {
             val current = vm.allSourceInfo(id).associateBy { it.source }
@@ -140,7 +146,7 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
         }
     }
     val activeStored = activeSource?.let { storedSources[it.name] }
-    val dbAlbum by produceState<com.github.nothing3963.music.db.entities.Album?>(null, dbSong?.albumId) {
+    val dbAlbum by produceState<Album?>(null, dbSong?.albumId) {
         value = try {
             dbSong?.albumId?.takeIf { it.isNotBlank() }?.let { vm.db.albumDao().getById(it) }
         } catch (e: Exception) { null }
@@ -184,71 +190,70 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
     }
     val fileNameFromStored = activeStored?.filePath?.substringAfterLast('/', activeStored.filePath.orEmpty())
         ?.takeIf { it.isNotBlank() }
-    val unknownStr = stringResource(com.github.nothing3963.music.R.string.field_unknown)
+    val unknownStr = stringResource(R.string.field_unknown)
     val localFileName = fileNameFromStored ?: unknownStr
     val localStored = storedSources[Source.LOCAL.name]
-    val sourceLabel = sourceLabels().firstOrNull { it.first == item.source.name }?.second ?: item.source.name
+    val sourceLabel = sourceLabel(item.source)
     val durationSec = dbSong?.duration?.takeIf { it > 0 }
         ?: item.duration.takeIf { it > 0 }
         ?: localStored?.duration?.takeIf { it > 0 }
     val dlText = stringResource(
         when (dbSong?.downloadState ?: 0) {
-            2 -> com.github.nothing3963.music.R.string.field_dl_done
-            1 -> com.github.nothing3963.music.R.string.field_dl_doing
-            else -> com.github.nothing3963.music.R.string.field_dl_none
+            2 -> R.string.field_dl_done
+            1 -> R.string.field_dl_doing
+            else -> R.string.field_dl_none
         }
     )
     val addedText = dbSong?.createDate?.takeIf { it > 0 }?.let { ts ->
-        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(ts))
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(ts))
     } ?: unknownStr
     val rows = mutableListOf(
-        com.github.nothing3963.music.R.string.field_song_name to (dbSong?.title?.takeIf { it.isNotBlank() } ?: item.title),
-        com.github.nothing3963.music.R.string.artists to dbArtistNames.ifBlank { artistTextOf(item) }
+        R.string.field_song_name to (dbSong?.title?.takeIf { it.isNotBlank() } ?: item.title),
+        R.string.artists to dbArtistNames.ifBlank { artistTextOf(item) }
             .ifBlank { localStored?.artists.orEmpty() },
-        com.github.nothing3963.music.R.string.field_album to (
+        R.string.field_album to (
             dbSong?.albumName?.takeIf { !com.github.nothing3963.music.db.isMissingAlbum(it) }
                 ?: item.album?.title?.takeIf { it.isNotBlank() }
                 ?: localStored?.albumName?.takeIf { it.isNotBlank() }
                 ?: ""
             ),
-        com.github.nothing3963.music.R.string.field_duration to (durationSec?.let { fmtDuration(it) }.orEmpty()),
-        com.github.nothing3963.music.R.string.field_track to (
+        R.string.field_duration to (durationSec?.let { fmtDuration(it) }.orEmpty()),
+        R.string.field_track to (
             dbSong?.trackNumber?.takeIf { it > 0 }?.toString()
                 ?: item.trackNumber.takeIf { it > 0 }?.toString()
                 ?: localStored?.trackNumber?.takeIf { it > 0 }?.toString()
                 ?: ""
             ),
-        com.github.nothing3963.music.R.string.field_album_artist to (dbSong?.albumArtist?.takeIf { it.isNotBlank() } ?: item.albumArtist ?: ""),
-        com.github.nothing3963.music.R.string.field_year to (
+        R.string.field_album_artist to (dbSong?.albumArtist?.takeIf { it.isNotBlank() } ?: item.albumArtist ?: ""),
+        R.string.field_year to (
             dbSong?.releaseYear?.takeIf { it > 0 }?.toString()
                 ?: item.releaseYear.takeIf { it > 0 }?.toString()
                 ?: localStored?.releaseYear?.takeIf { it > 0 }?.toString()
                 ?: ""
             ),
-        com.github.nothing3963.music.R.string.field_source to sourceLabel,
-        com.github.nothing3963.music.R.string.field_song_id to item.id,
-        com.github.nothing3963.music.R.string.field_liked to stringResource(
-            if (dbSong?.liked == true) com.github.nothing3963.music.R.string.field_yes else com.github.nothing3963.music.R.string.field_no
+        R.string.field_source to sourceLabel,
+        R.string.field_song_id to item.id,
+        R.string.field_liked to stringResource(
+            if (dbSong?.liked == true) R.string.field_yes else R.string.field_no
         ),
-        com.github.nothing3963.music.R.string.field_play_time to fmtDuration((dbSong?.totalPlayTime ?: 0L) / 1000),
-        com.github.nothing3963.music.R.string.field_added to addedText,
-        com.github.nothing3963.music.R.string.field_download to dlText
+        R.string.field_play_time to fmtDuration((dbSong?.totalPlayTime ?: 0L) / 1000),
+        R.string.field_added to addedText,
+        R.string.field_download to dlText
     )
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(com.github.nothing3963.music.R.string.view_song_info))
+                Text(stringResource(R.string.view_song_info))
                 if (effectiveTabSources.isNotEmpty()) {
                     Spacer(Modifier.weight(1f))
                     Box {
                         IconButton(onClick = { sourceMenuOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, stringResource(com.github.nothing3963.music.R.string.more))
+                            Icon(Icons.Filled.MoreVert, stringResource(R.string.more))
                         }
                         DropdownMenu(expanded = sourceMenuOpen, onDismissRequest = { sourceMenuOpen = false }) {
-                            val labels = sourceLabels()
                             DropdownMenuItem(
-                                text = { Text(stringResource(com.github.nothing3963.music.R.string.song_info_merged)) },
+                                text = { Text(stringResource(R.string.song_info_merged)) },
                                 onClick = { selectedTab = 0; sourceMenuOpen = false },
                                 leadingIcon = { if (safeTab == 0) Icon(Icons.Filled.Check, null) }
                             )
@@ -256,8 +261,8 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (src == Source.LOCAL) stringResource(com.github.nothing3963.music.R.string.src_local)
-                                            else labels.firstOrNull { it.first == src.name }?.second ?: src.name
+                                            if (src == Source.LOCAL) stringResource(R.string.src_local)
+                                            else sourceLabel(src)
                                         )
                                     },
                                     onClick = { selectedTab = idx + 1; sourceMenuOpen = false },
@@ -272,7 +277,6 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
         text = {
             Column {
             Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-                val labels = sourceLabels()
                 val activeCover: String?
                 val activeRows: List<Pair<Int, String>>
                 if (safeTab == 0) {
@@ -285,20 +289,20 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
                     activeCover = s?.thumbnailUrl ?: coverUrl
                     activeRows = if (s != null) {
                         listOf(
-                            com.github.nothing3963.music.R.string.field_song_name to s.title,
-                            com.github.nothing3963.music.R.string.artists to s.artists,
-                            com.github.nothing3963.music.R.string.field_album to (s.albumName ?: ""),
-                            com.github.nothing3963.music.R.string.field_track to (s.trackNumber.takeIf { it > 0 }?.toString() ?: unknownStr),
-                            com.github.nothing3963.music.R.string.field_year to (s.releaseYear.takeIf { it > 0 }?.toString() ?: unknownStr),
-                            com.github.nothing3963.music.R.string.field_duration to (s.duration.takeIf { it > 0 }?.let { fmtDuration(it) } ?: unknownStr),
-                            com.github.nothing3963.music.R.string.field_file_size to (s.fileSize.takeIf { it > 0 }?.let { fmtBytesHelp(it) } ?: unknownStr),
-                            com.github.nothing3963.music.R.string.field_file_name to localFileName,
-                            com.github.nothing3963.music.R.string.field_file_path to (s.filePath ?: unknownStr)
+                            R.string.field_song_name to s.title,
+                            R.string.artists to s.artists,
+                            R.string.field_album to (s.albumName ?: ""),
+                            R.string.field_track to (s.trackNumber.takeIf { it > 0 }?.toString() ?: unknownStr),
+                            R.string.field_year to (s.releaseYear.takeIf { it > 0 }?.toString() ?: unknownStr),
+                            R.string.field_duration to (s.duration.takeIf { it > 0 }?.let { fmtDuration(it) } ?: unknownStr),
+                            R.string.field_file_size to (s.fileSize.takeIf { it > 0 }?.let { fmtBytesHelp(it) } ?: unknownStr),
+                            R.string.field_file_name to localFileName,
+                            R.string.field_file_path to (s.filePath ?: unknownStr)
                         )
                     } else {
                         listOf(
-                            com.github.nothing3963.music.R.string.field_file_name to localFileName,
-                            com.github.nothing3963.music.R.string.field_song_name to item.title
+                            R.string.field_file_name to localFileName,
+                            R.string.field_song_name to item.title
                         )
                     }
                 } else {
@@ -306,19 +310,19 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
                     activeCover = s?.thumbnailUrl ?: coverUrl
                     activeRows = if (s != null) {
                         listOf(
-                            com.github.nothing3963.music.R.string.field_source to (labels.firstOrNull { it.first == activeSource?.name }?.second ?: activeSource?.name.orEmpty()),
-                            com.github.nothing3963.music.R.string.field_song_id to s.rawId,
-                            com.github.nothing3963.music.R.string.field_song_name to s.title,
-                            com.github.nothing3963.music.R.string.artists to s.artists,
-                            com.github.nothing3963.music.R.string.field_album to (s.albumName ?: ""),
-                            com.github.nothing3963.music.R.string.field_duration to (s.duration.takeIf { it > 0 }?.let { fmtDuration(it) } ?: unknownStr),
-                            com.github.nothing3963.music.R.string.field_track to (s.trackNumber.takeIf { it > 0 }?.toString() ?: unknownStr),
-                            com.github.nothing3963.music.R.string.field_year to (s.releaseYear.takeIf { it > 0 }?.toString() ?: unknownStr)
+                            R.string.field_source to (activeSource?.let { sourceLabel(it) } ?: ""),
+                            R.string.field_song_id to s.rawId,
+                            R.string.field_song_name to s.title,
+                            R.string.artists to s.artists,
+                            R.string.field_album to (s.albumName ?: ""),
+                            R.string.field_duration to (s.duration.takeIf { it > 0 }?.let { fmtDuration(it) } ?: unknownStr),
+                            R.string.field_track to (s.trackNumber.takeIf { it > 0 }?.toString() ?: unknownStr),
+                            R.string.field_year to (s.releaseYear.takeIf { it > 0 }?.toString() ?: unknownStr)
                         )
                     } else {
                         listOf(
-                            com.github.nothing3963.music.R.string.field_source to (labels.firstOrNull { it.first == activeSource?.name }?.second ?: activeSource?.name.orEmpty()),
-                            com.github.nothing3963.music.R.string.field_song_id to activeRid
+                            R.string.field_source to (activeSource?.let { sourceLabel(it) } ?: ""),
+                            R.string.field_song_id to activeRid
                         )
                     }
                 }
@@ -345,8 +349,8 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        val isAlbumRow = labelRes == com.github.nothing3963.music.R.string.field_album && value.isNotBlank()
-                        val isArtistRow = labelRes == com.github.nothing3963.music.R.string.artists && value.isNotBlank()
+                        val isAlbumRow = labelRes == R.string.field_album && value.isNotBlank()
+                        val isArtistRow = labelRes == R.string.artists && value.isNotBlank()
                         Text(
                             value.ifBlank { unknownStr },
                             Modifier.weight(0.62f).then(
@@ -384,7 +388,7 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(com.github.nothing3963.music.R.string.ok_btn)) }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok_btn)) }
         },
         dismissButton = if (sourcesMasterOn) {
             {
@@ -404,8 +408,8 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
                 ) {
                     Text(
                         stringResource(
-                            if (refreshing) com.github.nothing3963.music.R.string.refreshing_text
-                            else com.github.nothing3963.music.R.string.refresh_btn
+                            if (refreshing) R.string.refreshing_text
+                            else R.string.refresh_btn
                         )
                     )
                 }
@@ -441,10 +445,10 @@ fun AlbumDetailsDialog(
     loading: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    val unknownStr = stringResource(com.github.nothing3963.music.R.string.field_unknown)
+    val unknownStr = stringResource(R.string.field_unknown)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(com.github.nothing3963.music.R.string.album_details)) },
+        title = { Text(stringResource(R.string.album_details)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (info == null) {
@@ -452,7 +456,7 @@ fun AlbumDetailsDialog(
                         CircularProgressIndicator()
                         Spacer(Modifier.height(8.dp))
                     }
-                    Text(stringResource(com.github.nothing3963.music.R.string.song_info_source_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.song_info_source_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     if (!info.thumbnailUrl.isNullOrBlank()) {
                         AsyncImage(
@@ -464,12 +468,12 @@ fun AlbumDetailsDialog(
                         Spacer(Modifier.height(12.dp))
                     }
                     listOf(
-                        com.github.nothing3963.music.R.string.field_song_name to info.title,
-                        com.github.nothing3963.music.R.string.field_album_artist to (info.artists.joinToString(", ") { it.name }.ifBlank { fallbackArtist }),
-                        com.github.nothing3963.music.R.string.field_year to (info.year?.takeIf { it > 0 }?.toString() ?: ""),
-                        com.github.nothing3963.music.R.string.field_album_songs to (info.songCount.takeIf { it > 0 }?.toString() ?: ""),
-                        com.github.nothing3963.music.R.string.field_duration to fmtDuration(info.duration),
-                        com.github.nothing3963.music.R.string.field_album_desc to (info.description.orEmpty())
+                        R.string.field_song_name to info.title,
+                        R.string.field_album_artist to (info.artists.joinToString(", ") { it.name }.ifBlank { fallbackArtist }),
+                        R.string.field_year to (info.year?.takeIf { it > 0 }?.toString() ?: ""),
+                        R.string.field_album_songs to (info.songCount.takeIf { it > 0 }?.toString() ?: ""),
+                        R.string.field_duration to fmtDuration(info.duration),
+                        R.string.field_album_desc to (info.description.orEmpty())
                     ).forEach { (labelRes, value) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             Text(stringResource(labelRes), Modifier.weight(0.38f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -480,7 +484,7 @@ fun AlbumDetailsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(com.github.nothing3963.music.R.string.ok_btn)) }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok_btn)) }
         }
     )
 }
@@ -496,11 +500,11 @@ internal fun LocalSongInfoRow(label: String, value: String) {
 @Composable
 internal fun LocalSongInfoContent(item: SongItem, meta: Pair<String, Long>?) {
     Column {
-        LocalSongInfoRow(stringResource(com.github.nothing3963.music.R.string.field_title), item.title)
-        LocalSongInfoRow(stringResource(com.github.nothing3963.music.R.string.field_artist), artistTextOf(item).ifBlank { "—" })
-        LocalSongInfoRow(stringResource(com.github.nothing3963.music.R.string.field_album), item.album?.title?.takeIf { it.isNotBlank() } ?: "—")
-        LocalSongInfoRow(stringResource(com.github.nothing3963.music.R.string.field_duration), fmtDuration(item.duration))
-        LocalSongInfoRow(stringResource(com.github.nothing3963.music.R.string.field_file_size), meta?.second?.let { fmtBytesHelp(it) } ?: "—")
-        LocalSongInfoRow(stringResource(com.github.nothing3963.music.R.string.field_file_path), meta?.first ?: "—")
+        LocalSongInfoRow(stringResource(R.string.field_title), item.title)
+        LocalSongInfoRow(stringResource(R.string.field_artist), artistTextOf(item).ifBlank { "—" })
+        LocalSongInfoRow(stringResource(R.string.field_album), item.album?.title?.takeIf { it.isNotBlank() } ?: "—")
+        LocalSongInfoRow(stringResource(R.string.field_duration), fmtDuration(item.duration))
+        LocalSongInfoRow(stringResource(R.string.field_file_size), meta?.second?.let { fmtBytesHelp(it) } ?: "—")
+        LocalSongInfoRow(stringResource(R.string.field_file_path), meta?.first ?: "—")
     }
 }

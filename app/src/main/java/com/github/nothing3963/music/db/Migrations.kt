@@ -2,10 +2,10 @@ package com.github.nothing3963.music.db
 
 import android.content.ContentValues
 import android.content.Context
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 

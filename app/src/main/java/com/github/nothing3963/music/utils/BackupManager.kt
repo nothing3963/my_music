@@ -13,11 +13,14 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.github.nothing3963.music.db.MusicDatabase
+import com.github.nothing3963.music.playback.StreamResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -159,7 +162,7 @@ object BackupManager {
                 tmpDb.delete()
             }
             // The ViewModel and stream resolver must not keep using the pre-import Room instance.
-            com.github.nothing3963.music.playback.StreamResolver.librarySongDao = MusicDatabase.get(appCtx).songDao()
+            StreamResolver.librarySongDao = MusicDatabase.get(appCtx).songDao()
         } else {
             tmpDb.delete()
         }
@@ -322,8 +325,8 @@ object BackupManager {
                     is String -> buildJsonObject { put("t", "string"); put("v", value) }
                     is Set<*> -> buildJsonObject {
                         put("t", "set")
-                        put("v", kotlinx.serialization.json.JsonArray(
-                            value.filterIsInstance<String>().sorted().map { kotlinx.serialization.json.JsonPrimitive(it) }
+                        put("v", JsonArray(
+                            value.filterIsInstance<String>().sorted().map { JsonPrimitive(it) }
                         ))
                     }
                     else -> null

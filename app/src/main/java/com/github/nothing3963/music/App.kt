@@ -7,11 +7,12 @@ import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.db.MusicDatabase
+import com.github.nothing3963.music.network.NetLog
+import com.github.nothing3963.music.network.SourceLog
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.utils.Prefs
 import okio.Path.Companion.toOkioPath
 import timber.log.Timber
-import com.github.nothing3963.music.network.NetLog
 import java.io.File
 
 class App : Application() {
@@ -22,6 +23,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Timber.plant(Timber.DebugTree())
+        SourceLog.sink = { t, m -> if (t != null) Timber.w(t, m) else Timber.w(m) }
         // External app-private dir so the diagnostic log is pullable via adb.
         NetLog.file = File(getExternalFilesDir(null) ?: filesDir, "netlog.txt")
         StreamResolver.librarySongDao = database.songDao()

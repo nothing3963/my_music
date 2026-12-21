@@ -1,9 +1,10 @@
 package com.github.nothing3963.music.vm
 
+import com.github.nothing3963.music.db.entities.Song
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
-import com.github.nothing3963.music.service.LocalTagInfo
 import com.github.nothing3963.music.service.LibraryRepairSummary
+import com.github.nothing3963.music.service.LocalTagInfo
 
 // Thin forwards to LibraryCore / SongInfoRefresher / HistoryService (service/);
 // signatures unchanged for the UI.
@@ -42,7 +43,7 @@ suspend fun AppViewModel.toggleLike(item: SongItem): Boolean = library.toggleLik
 suspend fun AppViewModel.libraryRowFor(item: SongItem) = library.resolveLibraryRow(item)
 
 /** Existing library row for [item] (merged-row aware), or null when not in the library. */
-internal suspend fun AppViewModel.resolveLibraryRow(item: SongItem): com.github.nothing3963.music.db.entities.Song? =
+internal suspend fun AppViewModel.resolveLibraryRow(item: SongItem): Song? =
     library.resolveLibraryRow(item)
 
 /** Whether this song already has a local file (merged LOCAL source) that still exists. */

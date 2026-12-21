@@ -1,14 +1,10 @@
 package com.github.nothing3963.music.service
 
 import com.github.nothing3963.music.db.MusicDatabase
-import com.github.nothing3963.music.db.albumKey
-import com.github.nothing3963.music.db.albumKeyOf
 import com.github.nothing3963.music.db.albumArtistName
-import com.github.nothing3963.music.db.firstAlbumArtist
+import com.github.nothing3963.music.db.albumKey
 import com.github.nothing3963.music.db.artistKey
-import com.github.nothing3963.music.db.withNormalizedArtists
 import com.github.nothing3963.music.db.artistRefsFrom
-import com.github.nothing3963.music.db.splitArtistNames
 import com.github.nothing3963.music.db.dbKeyOf
 import com.github.nothing3963.music.db.entities.Album
 import com.github.nothing3963.music.db.entities.Artist
@@ -16,12 +12,16 @@ import com.github.nothing3963.music.db.entities.Song
 import com.github.nothing3963.music.db.entities.SongAlbumMap
 import com.github.nothing3963.music.db.entities.SongArtistMap
 import com.github.nothing3963.music.db.entities.SourceSong
+import com.github.nothing3963.music.db.firstAlbumArtist
 import com.github.nothing3963.music.db.isMissingAlbum
 import com.github.nothing3963.music.db.mergeSourceIds
 import com.github.nothing3963.music.db.parseSourceIds
 import com.github.nothing3963.music.db.primaryArtistName
 import com.github.nothing3963.music.db.resolveExistingSong
 import com.github.nothing3963.music.db.songKey
+import com.github.nothing3963.music.db.splitArtistNames
+import com.github.nothing3963.music.db.toSong
+import com.github.nothing3963.music.db.withNormalizedArtists
 import com.github.nothing3963.music.models.AlbumRef
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
@@ -29,6 +29,7 @@ import com.github.nothing3963.music.playback.StreamResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Library persistence core: save/merge of songs, per-source rows, local-tag
@@ -153,7 +154,7 @@ class LibraryCore(
                 // Fall back to the display name so the tab can still show a file name when DATA is unavailable.
                 path = tag.path ?: tag.fileName
                 size = if (tag.size > 0) tag.size else try {
-                    java.io.File(tag.path ?: "").takeIf { it.isFile }?.length() ?: 0L
+                    File(tag.path ?: "").takeIf { it.isFile }?.length() ?: 0L
                 } catch (e: Exception) { 0L }
                 syncLocalTagsToLibrary(songId, tag)
             }

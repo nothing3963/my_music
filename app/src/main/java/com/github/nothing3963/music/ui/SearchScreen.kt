@@ -86,6 +86,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import com.github.nothing3963.music.R
 
 @Composable
 fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<SongItem>, Int) -> Unit, controller: MediaController?, onBack: () -> Unit, pageMemory: PageSelectionMemory? = null) {
@@ -103,13 +104,13 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
     }
     val candOrderRaw by Prefs.flow(ctx, Settings.SourceCandidateOrder, formatSources(DEFAULT_CANDIDATE_ORDER))
         .collectAsState(initial = formatSources(DEFAULT_CANDIDATE_ORDER))
-    val allSourceLabels = sourceLabels()
-    val effectiveSearchLabels = remember(searchEnabledList, candOrderRaw) {
+    val sourceTag = currentSourceTag()
+    val effectiveSearchLabels = remember(searchEnabledList, candOrderRaw, sourceTag) {
         // Search source menu follows the playback-candidate priority order.
         val eff = searchEnabledList.ifEmpty { ALL_SOURCES.toSet() }
         parseSourceOrder(candOrderRaw)
             .filter { it in eff }
-            .mapNotNull { s -> allSourceLabels.firstOrNull { it.first == s.name } }
+            .map { s -> s.storedId to sourceLabelFor(s, sourceTag) }
     }
     LaunchedEffect(source, searchEnabledList) {
         val eff = searchEnabledList.ifEmpty { ALL_SOURCES.toSet() }
@@ -139,7 +140,7 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
     val pauseHistory by Prefs.flow(ctx, Settings.PauseSearchHistory, false).collectAsState(initial = false)
     val autoLoadMoreSearch by Prefs.flow(ctx, Settings.AutoLoadMore, true).collectAsState(initial = true)
     val fallbackHotWords = remember(ctx) {
-        ctx.resources.getStringArray(com.github.nothing3963.music.R.array.default_hot_words).toList()
+        ctx.resources.getStringArray(R.array.default_hot_words).toList()
     }
     val hotWords by produceState<List<String>>(emptyList()) {
         value = try {
@@ -226,12 +227,12 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
     Column(Modifier.fillMaxSize()) {
         if (submitted.isBlank()) {
             Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, stringResource(com.github.nothing3963.music.R.string.back)) }
+                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) }
                 TextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text(stringResource(com.github.nothing3963.music.R.string.search_hint)) },
+                    placeholder = { Text(stringResource(R.string.search_hint)) },
                     singleLine = true,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
@@ -241,7 +242,7 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                         unfocusedIndicatorColor = MaterialTheme.colorScheme.surfaceVariant
                     ),
                     trailingIcon = {
-                        IconButton(onClick = { submitted = query; doSearch(query, true) }) { Icon(Icons.Filled.Search, stringResource(com.github.nothing3963.music.R.string.search)) }
+                        IconButton(onClick = { submitted = query; doSearch(query, true) }) { Icon(Icons.Filled.Search, stringResource(R.string.search)) }
                     }
                 )
             }
@@ -264,13 +265,13 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                         ) {
                             Text(h.query, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             IconButton(onClick = { scope.launch(Dispatchers.IO) { vm.db.miscDao().deleteSearchHistory(h.query) } }) {
-                                Icon(Icons.Filled.Close, stringResource(com.github.nothing3963.music.R.string.delete), Modifier.size(20.dp))
+                                Icon(Icons.Filled.Close, stringResource(R.string.delete), Modifier.size(20.dp))
                             }
                             Icon(Icons.Filled.ArrowOutward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (dedupedHistory.isNotEmpty()) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    Text(stringResource(com.github.nothing3963.music.R.string.trending_searches), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
+                    Text(stringResource(R.string.trending_searches), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
                     FlowRow(
                         Modifier.padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -288,16 +289,16 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Filled.Search, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(12.dp))
-                        Text(stringResource(com.github.nothing3963.music.R.string.no_results))
+                        Text(stringResource(R.string.no_results))
                     }
                 }
             }
         } else {
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { submitted = "" }) { Icon(Icons.Filled.ArrowBack, stringResource(com.github.nothing3963.music.R.string.back)) }
+                    IconButton(onClick = { submitted = "" }) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) }
                     Text(submitted, Modifier.weight(1f).clickable { submitted = "" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                    IconButton(onClick = { doSearch(submitted, true) }) { Icon(Icons.Filled.Search, stringResource(com.github.nothing3963.music.R.string.search)) }
+                    IconButton(onClick = { doSearch(submitted, true) }) { Icon(Icons.Filled.Search, stringResource(R.string.search)) }
                 }
             }
             Row(
@@ -306,7 +307,7 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val caps = try { vm.sourceCapabilities(Source.valueOf(source)) } catch (e: Exception) { emptySet() }
-                val typeDefs = listOf(0 to stringResource(com.github.nothing3963.music.R.string.songs), 1 to stringResource(com.github.nothing3963.music.R.string.artists), 2 to stringResource(com.github.nothing3963.music.R.string.playlists), 3 to stringResource(com.github.nothing3963.music.R.string.albums)).filter { (idx, _) ->
+                val typeDefs = listOf(0 to stringResource(R.string.songs), 1 to stringResource(R.string.artists), 2 to stringResource(R.string.playlists), 3 to stringResource(R.string.albums)).filter { (idx, _) ->
                     when (idx) {
                         1 -> Capability.ARTISTS in caps
                         2 -> Capability.PLAYLISTS in caps
@@ -349,7 +350,7 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                    Text(a.songCountText ?: stringResource(com.github.nothing3963.music.R.string.artists), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(a.songCountText ?: stringResource(R.string.artists), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Icon(Icons.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -387,7 +388,7 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                    val sub = listOfNotNull(p.author, if (p.songCount > 0) stringResource(com.github.nothing3963.music.R.string.song_count_unit, p.songCount) else null).joinToString(" • ")
+                                    val sub = listOfNotNull(p.author, if (p.songCount > 0) stringResource(R.string.song_count_unit, p.songCount) else null).joinToString(" • ")
                                     if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Icon(Icons.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -413,7 +414,7 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(a.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                    Text(a.year?.toString() ?: stringResource(com.github.nothing3963.music.R.string.albums), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(a.year?.toString() ?: stringResource(R.string.albums), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Icon(Icons.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -447,7 +448,7 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                         }
                         if (continuation != null) {
                             TextButton(onClick = { doSearch(submitted, false) }, modifier = Modifier.padding(12.dp)) {
-                                Text(if (loading) "加载中…" else stringResource(com.github.nothing3963.music.R.string.load_more))
+                                Text(if (loading) "加载中…" else stringResource(R.string.load_more))
                             }
                         }
                     }
@@ -467,7 +468,7 @@ internal fun EmptySearchResult() {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Filled.Search, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
-            Text(stringResource(com.github.nothing3963.music.R.string.no_results), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.no_results), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }

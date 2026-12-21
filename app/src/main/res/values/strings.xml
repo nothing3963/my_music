@@ -73,9 +73,6 @@
     <string name="trending_searches">热门搜索</string>
     <string name="no_results">没有找到相关结果</string>
     <string name="load_more">加载更多</string>
-    <string name="src_kuwo">酷我</string>
-    <string name="src_kugou">酷狗</string>
-    <string name="src_netease">网易</string>
     <string name="switch_source">切换来源</string>
     <string name="lyrics">歌词</string>
     <string name="sleep_timer">睡眠定时</string>
@@ -91,16 +88,16 @@
     <string name="repeat_mode">循环模式</string>
     <string name="translate_lyrics">翻译歌词</string>
     <string name="nothing_playing">暂无播放</string>
-    <string name="add_to_library">添加到资料库</string>
-    <string name="add_all_to_library">全部添加到资料库</string>
-    <string name="remove_from_library">从资料库移除</string>
+    <string name="add_to_library">添加到曲库</string>
+    <string name="add_all_to_library">全部添加到曲库</string>
+    <string name="remove_from_library">从曲库移除</string>
     <string name="remove_record">移除记录</string>
     <string name="rename_playlist">重命名歌单</string>
     <string name="add_songs_to_playlist">添加歌曲</string>
     <string name="remove_from_playlist">从歌单移除</string>
-    <string name="search_library_hint">搜索资料库歌曲</string>
-    <string name="no_songs_to_add">资料库暂无可添加的歌曲</string>
-    <string name="removed_from_library">已移出资料库</string>
+    <string name="search_library_hint">搜索歌曲</string>
+    <string name="no_songs_to_add">曲库暂无可添加的歌曲</string>
+    <string name="removed_from_library">已移出曲库</string>
     <string name="no_songs_yet">暂无歌曲</string>
     <string name="drag_handle_hint">拖动右侧手柄排序</string>
     <string name="shuffle_order">打乱顺序</string>
@@ -119,8 +116,8 @@
     <string name="download_failed">下载失败</string>
     <string name="save_to_local_playlist">保存到歌单</string>
     <string name="save_as_local_playlist">保存为歌单</string>
-    <string name="saved_to_library">已保存到资料库</string>
-    <string name="added_all_to_library_fmt">已添加 %1$d 首到资料库</string>
+    <string name="saved_to_library">已保存到曲库</string>
+    <string name="added_all_to_library_fmt">已添加 %1$d 首到曲库</string>
     <string name="artist_name_fmt">歌手: %1$s</string>
     <string name="saved_as_local_playlist">已保存为歌单</string>
     <string name="sync_playlist">同步歌单</string>
@@ -130,7 +127,21 @@
     <string name="playlist_origin_fmt">来源: %1$s</string>
     <string name="untitled_playlist">未命名歌单</string>
     <string name="imported_playlist">导入歌单</string>
-    <string name="imported_playlist_id_fmt">导入歌单 %1$s</string>
+  <string name="imported_playlist_id_fmt">导入歌单 %1$s</string>
+  <string name="import_playlist_title">导入歌单</string>
+  <string name="import_howto_title">💡 如何获取歌单链接？</string>
+  <string-array name="import_steps">
+    <item>1. 打开支持的第三方音乐软件</item>
+    <item>2. 找到要导入的歌单</item>
+    <item>3. 点击「分享」按钮</item>
+    <item>4. 选择「复制链接」</item>
+    <item>5. 粘贴到下方输入框</item>
+  </string-array>
+  <string name="import_supported_platforms">🎵 支持的平台</string>
+  <string name="import_link_hint">歌单链接</string>
+  <string name="import_paste_link">粘贴链接</string>
+  <string name="import_unrecognized">无法识别该链接（支持酷我/网易/QQ/YouTube/酷狗歌单链接）</string>
+  <string name="import_in_progress">导入中…</string>
     <string name="unknown_song">未知歌曲</string>
     <string name="home_hot_search_query">最新热歌</string>
     <string name="download_file_exists_title">文件已存在</string>
@@ -195,7 +206,7 @@
     <string name="songs_i_like">我收藏的歌曲</string>
     <string name="downloaded_songs">下载歌曲</string>
     <string name="play_history">播放历史</string>
-    <string name="library_songs">曲库歌曲</string>
+    <string name="library_songs">歌曲</string>
     <string name="sources">音源</string>
     <string name="sources_master_switch">音源总开关</string>
     <string name="sources_master_switch_sub">一键关闭全部音源功能（搜索/榜单/分类/推荐/播放），不会清除各音源的单独设置</string>
@@ -262,6 +273,8 @@
     <string name="playlist_id_fmt">歌单ID: %1$s</string>
     <string name="ranking_id_fmt">排行榜ID: %1$s</string>
     <string name="song_count_unit">%1$d 首</string>
+    <string name="queue_hidden_section">已隐藏（音源已关闭）</string>
+    <string name="queue_hidden_hint">开启对应音源后，这些歌曲会重新出现</string>
     <string name="app_icon_title">应用图标</string>
     <string name="follow_system">跟随系统</string>
     <string name="icon_default">默认</string>
@@ -307,7 +320,7 @@
     <string name="liked_empty">收藏的歌曲将显示在这里</string>
     <string name="downloaded_empty">下载的歌曲将显示在这里</string>
     <string name="history_empty">播放历史将显示在这里</string>
-    <string name="library_empty">曲库歌曲将显示在这里</string>
+    <string name="library_empty">歌曲将显示在这里</string>
     <string name="playlists_empty">你的歌单将显示在这里</string>
     <string name="loading_lyrics">加载歌词中…</string>
     <string name="equalizer">均衡器</string>

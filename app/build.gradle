@@ -18,14 +18,14 @@ android {
     defaultConfig {
         applicationId 'com.github.nothing3963.music'
         minSdk 24
-        targetSdk 33
+        targetSdk 37
         versionCode 1
         versionName '1.0.0'
     }
 
     signingConfigs {
         if (project.hasProperty('RELEASE_STORE_FILE')) {
-            create('release') {
+            register('release') {
                 storeFile new File(project.property('RELEASE_STORE_FILE').toString())
                 storePassword project.property('RELEASE_STORE_PASSWORD').toString()
                 keyAlias project.property('RELEASE_KEY_ALIAS').toString()
@@ -79,8 +79,8 @@ dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.5.0'
 
-    implementation 'androidx.core:core-ktx:1.19.1'
-    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.core:core-ktx:1.20.0'
+    implementation 'androidx.activity:activity-compose:1.13.1'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.1'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1'
@@ -118,11 +118,11 @@ dependencies {
     implementation 'androidx.media3:media3-session:1.11.1'
     implementation 'androidx.media3:media3-extractor:1.11.1'
 
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'io.ktor:ktor-client-core:3.6.2'
-    implementation 'io.ktor:ktor-client-okhttp:3.6.2'
-    implementation 'io.ktor:ktor-client-content-negotiation:3.6.2'
-    implementation 'io.ktor:ktor-serialization-kotlinx-json:3.6.2'
+    implementation 'com.squareup.okhttp3:okhttp:5.5.1'
+    implementation 'io.ktor:ktor-client-core:3.6.3'
+    implementation 'io.ktor:ktor-client-okhttp:3.6.3'
+    implementation 'io.ktor:ktor-client-content-negotiation:3.6.3'
+    implementation 'io.ktor:ktor-serialization-kotlinx-json:3.6.3'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0'
 
@@ -135,6 +135,13 @@ dependencies {
     // Traditional -> Simplified Chinese conversion for database identity keys.
     // chinese-utils: ~273KB jar, no transitive dependencies (opencc4j was ~560KB + deps).
     implementation 'com.luhuiguo:chinese-utils:1.0'
+
+    implementation project(':plugins:source-api')
+    implementation project(':plugins:source-kuwo')
+    implementation project(':plugins:source-youtube')
+    implementation project(':plugins:source-kugou')
+    implementation project(':plugins:source-qq')
+    implementation project(':plugins:source-netease')
 
     testImplementation 'junit:junit:4.13.2'
 }

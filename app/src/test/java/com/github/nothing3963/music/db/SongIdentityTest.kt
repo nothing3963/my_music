@@ -1,9 +1,11 @@
 package com.github.nothing3963.music.db
 
+import com.github.nothing3963.music.db.entities.Song
 import com.github.nothing3963.music.models.AlbumRef
 import com.github.nothing3963.music.models.ArtistRef
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
+import org.junit.Assert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -65,13 +67,13 @@ class SongIdentityTest {
     }
 
     private fun row(id: String, sourceIds: String = "{}") =
-        com.github.nothing3963.music.db.entities.Song(id = id, title = "Song", duration = 1L, sourceIds = sourceIds)
+        Song(id = id, title = "Song", duration = 1L, sourceIds = sourceIds)
 
     @Test fun missingAlbumDetectsBlankAndUnknown() {
-        org.junit.Assert.assertTrue(isMissingAlbum(null))
-        org.junit.Assert.assertTrue(isMissingAlbum(""))
-        org.junit.Assert.assertTrue(isMissingAlbum("<unknown>"))
-        org.junit.Assert.assertFalse(isMissingAlbum("Album"))
+        Assert.assertTrue(isMissingAlbum(null))
+        Assert.assertTrue(isMissingAlbum(""))
+        Assert.assertTrue(isMissingAlbum("<unknown>"))
+        Assert.assertFalse(isMissingAlbum("Album"))
     }
 
     @Test fun missingAlbumMergesIntoSingleAlbumRow() {

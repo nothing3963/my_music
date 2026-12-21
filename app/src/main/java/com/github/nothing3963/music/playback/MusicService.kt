@@ -1,8 +1,11 @@
 package com.github.nothing3963.music.playback
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -10,60 +13,79 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.SimpleCache
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
-import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import com.google.common.collect.ImmutableList
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
 import com.github.nothing3963.music.App
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.db.SongDao
+import com.github.nothing3963.music.db.entities.Artist
 import com.github.nothing3963.music.db.entities.Song
-import com.github.nothing3963.music.db.entities.Event as DbEvent
+import com.github.nothing3963.music.db.entities.SongArtistMap
 import com.github.nothing3963.music.models.SongItem
-import com.github.nothing3963.music.network.InnertubeClient
+import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.ALL_SOURCES
 import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
 import com.github.nothing3963.music.network.DEFAULT_CATEGORIES_ENABLED_SOURCES
 import com.github.nothing3963.music.network.DEFAULT_RANKINGS_ENABLED_SOURCES
-import com.github.nothing3963.music.network.SongSource
+import com.github.nothing3963.music.network.HostHooks
 import com.github.nothing3963.music.network.LYRICS_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.NetLog
 import com.github.nothing3963.music.network.RECOMMENDATION_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.SongSource
+import com.github.nothing3963.music.network.SongSourceDescriptor
 import com.github.nothing3963.music.network.SourceConfig
+import com.github.nothing3963.music.network.SourceSession
 import com.github.nothing3963.music.network.effectiveQualities
 import com.github.nothing3963.music.network.formatSources
 import com.github.nothing3963.music.network.parseQualityMap
 import com.github.nothing3963.music.network.parseSourceOrder
 import com.github.nothing3963.music.network.parseSourceSet
 import com.github.nothing3963.music.network.qualityDegradationChain
+import com.github.nothing3963.music.playback.MusicService.Companion.MIN_MEASURE_SECONDS
 import com.github.nothing3963.music.utils.Prefs
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import com.github.nothing3963.music.db.entities.Event as DbEvent
 
 /**
  * Stream URL resolution shared by the playback service and downloads.
@@ -79,6 +101,23 @@ object StreamResolver {
     /** Logical "play next" bookmark (mediaId to playlist index at selection time); queue order is unchanged. */
     val pendingNext = MutableStateFlow<Pair<String, Int>?>(null)
 
+    /**
+     * Playback-visibility view over the underlying queue (see [QueueView]).
+     * The underlying ExoPlayer timeline is never trimmed: closing a source
+     * parks its songs out of this view, reopening it brings them back at
+     * their original positions. Rebuilt on every source-config push (the
+     * settings switches) and on timeline changes; the queue panel renders
+     * only these indices and maps all row actions back through them.
+     */
+    val queueView = MutableStateFlow<QueueView.View>(QueueView.View(emptyList()))
+
+    /** Rebuilds [queueView] from the player's current timeline; call on the main thread. */
+    fun rebuildQueueView(player: Player?) {
+        val p = player ?: return
+        val mediaIds = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
+        queueView.value = QueueView.build(mediaIds, globalEnabled, p.currentMediaItemIndex)
+    }
+
     /** Upper bound of one play-url attempt; a hung request fails fast so the next source can be tried. */
     private const val PLAY_ATTEMPT_TIMEOUT_MS = 10_000L
 
@@ -86,22 +125,38 @@ object StreamResolver {
      *  Notification small icons are rendered monochrome by the system, and all
      *  launcher variants share the same note glyph, so a single silhouette
      *  resource is used regardless of the selected color variant. */
-    @Volatile var notificationIconRes: Int = com.github.nothing3963.music.R.drawable.ic_stat_music
+    @Volatile var notificationIconRes: Int = R.drawable.ic_stat_music
 
-    fun iconResForKey(key: String): Int = com.github.nothing3963.music.R.drawable.ic_stat_music
+    fun iconResForKey(key: String): Int = R.drawable.ic_stat_music
 
     /** Unified semantic registry built by [SourceClients] (each client implements
      *  SongSource and declares its capabilities). Rebuilt on proxy changes. */
-    @Volatile var sources: List<SongSource> = SourceClients.create(http)
+    /** Host hooks handed to source descriptors (Kuwo Bodian toggle, YouTube visitor-data readiness). */
+    @Volatile var hooks: HostHooks = HostHooks(kuwoUseBodian = { kuwoUseBodian }, ensureReady = { ensureVisitorData() })
 
-    fun sourceOf(source: com.github.nothing3963.music.models.Source): SongSource = sources.first { it.source == source }
+    /** Login sessions shared across proxy rebuilds, created once from the descriptor registry. */
+    @Volatile var sessions: Map<Source, SourceSession> = SourceClients.buildSessions()
+
+    @Volatile var sources: List<SongSource> = SourceClients.create(http, emptyList(), sessions, hooks)
+
+    init {
+        SourceClients.syncLoadedClients(sources)
+    }
+
+    fun sourceOf(source: Source): SongSource = sources.first { it.source == source }
+
+    /** The loaded client for [source], or null when the source is unloaded (disabled). */
+    fun sourceOrNull(source: Source): SongSource? = sources.firstOrNull { it.source == source }
+
+    /** Whether [source]'s plugin client is currently loaded. */
+    fun isSourceLoaded(source: Source): Boolean = sources.any { it.source == source }
 
     /** Cross-source playback fallback configuration (enabled set + priority order),
      *  pushed from persisted settings via AppViewModel.refreshSourceConfig(). */
-    @Volatile var candidatesEnabled: Set<com.github.nothing3963.music.models.Source> = ALL_SOURCES.toSet()
+    @Volatile var candidatesEnabled: Set<Source> = ALL_SOURCES.toSet()
 
     /** Sources for which explicit-flagged songs are hidden. */
-    @Volatile var explicitHiddenSources: Set<com.github.nothing3963.music.models.Source> = emptySet()
+    @Volatile var explicitHiddenSources: Set<Source> = emptySet()
 
     /** Kuwo play-url chain: allow the Bodian signed-audioUrl fallback (default on). */
     @Volatile var kuwoUseBodian: Boolean = true
@@ -110,21 +165,21 @@ object StreamResolver {
     @Volatile var blacklistKeys: Set<String> = emptySet()
 
     /** Library DAO for local-first playback of merged rows; set at app startup. */
-    @Volatile var librarySongDao: com.github.nothing3963.music.db.SongDao? = null
+    @Volatile var librarySongDao: SongDao? = null
 
     /** App context for MediaStore existence checks; set at app startup. */
-    @Volatile var appContext: android.content.Context? = null
+    @Volatile var appContext: Context? = null
 
     /** Whether a local file still exists (MediaStore id or file path); true when no context is available (no validation). */
     fun localFileExists(mediaStoreId: String): Boolean {
         if (mediaStoreId.isBlank()) return false
-        if (mediaStoreId.contains('/') || mediaStoreId.contains('\\')) return java.io.File(mediaStoreId).isFile
+        if (mediaStoreId.contains('/') || mediaStoreId.contains('\\')) return File(mediaStoreId).isFile
         val resolver = appContext?.contentResolver ?: return true
         return try {
-            val uri = android.net.Uri.withAppendedPath(
-                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaStoreId
+            val uri = Uri.withAppendedPath(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaStoreId
             )
-            resolver.query(uri, arrayOf(android.provider.MediaStore.Audio.Media._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+            resolver.query(uri, arrayOf(MediaStore.Audio.Media._ID), null, null, null)?.use { it.moveToFirst() } ?: false
         } catch (e: Exception) {
             false
         }
@@ -137,33 +192,71 @@ object StreamResolver {
         }
     }
 
-    fun isBlacklisted(item: com.github.nothing3963.music.models.SongItem): Boolean {
+    fun isBlacklisted(item: SongItem): Boolean {
         if (blacklistKeys.isEmpty()) return false
         val names = mutableListOf<String?>()
         names += item.artists.map { it.name }
         names += com.github.nothing3963.music.db.splitArtistNames(item.artistText)
         return isBlacklisted(names)
     }
-    @Volatile var candidateOrder: List<com.github.nothing3963.music.models.Source> = DEFAULT_CANDIDATE_ORDER
+    @Volatile var candidateOrder: List<Source> = DEFAULT_CANDIDATE_ORDER
 
     fun updateCandidateConfig(
-        enabled: Set<com.github.nothing3963.music.models.Source>,
-        order: List<com.github.nothing3963.music.models.Source>
+        enabled: Set<Source>,
+        order: List<Source>
     ) {
         candidatesEnabled = enabled
         candidateOrder = order
     }
 
     /** Per-source effective listen/download qualities (defaults: global-derived). */
-    @Volatile var listenQualities: Map<com.github.nothing3963.music.models.Source, String> = effectiveQualities(emptyMap(), null)
-    @Volatile var downloadQualities: Map<com.github.nothing3963.music.models.Source, String> = effectiveQualities(emptyMap(), null)
+    @Volatile var listenQualities: Map<Source, String> = effectiveQualities(emptyMap(), null)
+    @Volatile var downloadQualities: Map<Source, String> = effectiveQualities(emptyMap(), null)
 
     /** Sources allowed to retry a failed play-url request at a lower quality. */
-    @Volatile var qualityRetryEnabled: Set<com.github.nothing3963.music.models.Source> = ALL_SOURCES.toSet()
+    @Volatile var qualityRetryEnabled: Set<Source> = ALL_SOURCES.toSet()
 
-    @Volatile var globalEnabled: Set<com.github.nothing3963.music.models.Source> = ALL_SOURCES.toSet()
+    @Volatile var globalEnabled: Set<Source> = ALL_SOURCES.toSet()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun updateSourceConfig(config: SourceConfig) {
+        // Diff the wanted plugin set against the loaded one and rebuild
+        // only what changed: newly disabled sources are unloaded (client
+        // closed, stream cache dropped, descriptor snapshot trimmed to
+        // ID/name by SourceClients.syncLoadedClients); newly enabled
+        // sources are built fresh from their persisted session/credentials.
+        // A config push that changes nothing loaded keeps the same clients.
+        val wanted = config.globalEnabled
+        val loadedBefore = sources.map { it.source }.toSet()
+        if (loadedBefore != wanted) {
+            synchronized(this) {
+                val before = sources
+                val rebuilt = SourceClients.createEnabled(http, before, sessions, hooks, wanted)
+                before.forEach { old ->
+                    if (old.source !in wanted) {
+                        val d = SourceClients.descriptors.firstOrNull { it.source == old.source }
+                        try { d?.close(old) } catch (e: Exception) { }
+                        StreamCache.clearSource(old.source)
+                    }
+                }
+                sources = rebuilt
+                SourceClients.syncLoadedClients(rebuilt)
+                // A source that was unloaded comes back with a blank client:
+                // re-apply YouTube's persisted credentials (visitorData/
+                // cookie/account) captured at init/applyVisitorData time —
+                // its constructor only carries over from a previous client,
+                // which an unloaded source no longer has.
+                if (Source.YOUTUBE in wanted && Source.YOUTUBE !in loadedBefore) {
+                    sourceOrNull(Source.YOUTUBE)?.let { client ->
+                        descriptorOf(Source.YOUTUBE).applyCredentials(
+                            client, storedVisitorData, storedCookie, storedAccountName
+                        )
+                    }
+                    visitorLoaded = !storedVisitorData.isNullOrBlank()
+                }
+                if (Source.YOUTUBE !in wanted) visitorLoaded = false
+            }
+        }
         globalEnabled = config.globalEnabled
         candidatesEnabled = config.candidatesEnabled
         candidateOrder = config.candidateOrder
@@ -172,9 +265,15 @@ object StreamResolver {
         downloadQualities = config.downloadQualities
         kuwoUseBodian = config.kuwoUseBodian
         qualityRetryEnabled = config.qualityRetryEnabled
+        // Source switches rebuild the playback-visibility view: songs of a
+        // just-closed source leave the view (parked, not removed), songs of
+        // a reopened source come back at their original positions.
+        // NOTE: queueView is a StateFlow — never call resetReplayCache()
+        // on it (throws UnsupportedOperationException at runtime).
+        MusicService.instance?.rebuildQueueView()
     }
 
-    suspend fun buildSourceConfig(ctx: android.content.Context): SourceConfig {
+    suspend fun buildSourceConfig(ctx: Context): SourceConfig {
         val all = ALL_SOURCES.toSet()
         // Master switch off => no effective sources anywhere (per-source config untouched).
         val masterOn = Prefs.readAsync(ctx, Settings.SourcesMasterEnabled, true)
@@ -211,7 +310,7 @@ object StreamResolver {
         )
     }
 
-    suspend fun refreshConfigFromPrefs(ctx: android.content.Context) {
+    suspend fun refreshConfigFromPrefs(ctx: Context) {
         updateSourceConfig(buildSourceConfig(ctx))
         blacklistKeys = try {
             (ctx.applicationContext as App).database.artistDao().blacklistedNames()
@@ -224,9 +323,9 @@ object StreamResolver {
         MusicService.instance?.refreshNotificationIcon()
     }
 
-    @Volatile private var currentProxy: java.net.Proxy? = null
+    @Volatile private var currentProxy: Proxy? = null
 
-    fun buildHttp(proxy: java.net.Proxy?): OkHttpClient = OkHttpClient.Builder()
+    fun buildHttp(proxy: Proxy?): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .apply { if (proxy != null) proxy(proxy) }
@@ -239,62 +338,124 @@ object StreamResolver {
         }.build()
 
     /** Rebuild network clients with (or without) the user-configured proxy. */
-    fun applyProxy(proxy: java.net.Proxy?) {
+    fun applyProxy(proxy: Proxy?) {
         synchronized(this) {
             if (proxy === currentProxy) return
             currentProxy = proxy
             val newHttp = buildHttp(proxy)
-            val old = SourceClients.find<InnertubeClient>(sources)
-            sources = SourceClients.create(newHttp, previousInnertube = old)
+            val oldSources = sources
+            val loadedBefore = oldSources.map { it.source }.toSet()
+            // Proxy rebuild keeps only the currently loaded (enabled)
+            // sources: a disabled source stays unloaded, no resurrection.
+            // Key the rebuild off the actually-loaded set, not the volatile
+            // config field (which may not yet have been published).
+            val rebuilt = SourceClients.createEnabled(newHttp, oldSources, sessions, hooks, loadedBefore)
+            SourceClients.descriptors.forEach { descriptor ->
+                oldSources.firstOrNull { it.source == descriptor.source }?.let { old ->
+                    try { descriptor.close(old) } catch (e: Exception) { }
+                }
+            }
+            sources = rebuilt
             http = newHttp
-            try { old.http.close() } catch (e: Exception) { }
+            SourceClients.syncLoadedClients(rebuilt)
+            // Same fresh-client caveat as updateSourceConfig: a rebuilt
+            // YouTube client carries over from `previous`, so stored
+            // credentials only need re-applying if it was newly created.
+            if (Source.YOUTUBE in rebuilt.map { it.source } && Source.YOUTUBE !in loadedBefore) {
+                sourceOrNull(Source.YOUTUBE)?.let { client ->
+                    descriptorOf(Source.YOUTUBE).applyCredentials(
+                        client, storedVisitorData, storedCookie, storedAccountName
+                    )
+                }
+                visitorLoaded = !storedVisitorData.isNullOrBlank()
+            }
         }
     }
 
-    suspend fun applyProxyFromPrefs(context: android.content.Context) {
+    suspend fun applyProxyFromPrefs(context: Context) {
         try {
             val enabled = Prefs.readAsync(context, Settings.ProxyEnabled, false)
             val proxy = if (enabled) {
                 val typeStr = Prefs.readAsync(context, Settings.ProxyType, "HTTP")
-                val type = try { java.net.Proxy.Type.valueOf(typeStr.uppercase()) } catch (e: Exception) { java.net.Proxy.Type.HTTP }
+                val type = try { Proxy.Type.valueOf(typeStr.uppercase()) } catch (e: Exception) { Proxy.Type.HTTP }
                 val url = Prefs.readAsync(context, Settings.ProxyUrl, "")
                 val parts = url.split(":")
                 if (parts.size >= 2 && parts[0].isNotBlank()) {
-                    java.net.Proxy(type, java.net.InetSocketAddress.createUnresolved(parts[0].trim(), parts[1].trim().toInt()))
+                    Proxy(type, InetSocketAddress.createUnresolved(parts[0].trim(), parts[1].trim().toInt()))
                 } else null
             } else null
             applyProxy(proxy)
         } catch (e: Exception) {
-            timber.log.Timber.w(e, "applyProxyFromPrefs failed")
+            Timber.w(e, "applyProxyFromPrefs failed")
         }
     }
 
     @Volatile private var visitorLoaded = false
 
+    // Persisted YouTube credentials, remembered so a source re-enabled after
+    // being unloaded gets them re-applied to its fresh client (see
+    // updateSourceConfig); refreshed whenever credentials are applied.
+    @Volatile private var storedVisitorData: String? = null
+    @Volatile private var storedCookie: String? = null
+    @Volatile private var storedAccountName: String? = null
+
     fun init(app: App, visitorData: String?, cookie: String?, accountName: String?) {
-        val innertube = SourceClients.find<InnertubeClient>(sources)
-        innertube.visitorData = visitorData
-        innertube.cookie = cookie
-        innertube.accountName = accountName
+        val descriptor = descriptorOf(Source.YOUTUBE)
+        // YouTube may be disabled/unloaded at startup: only apply when loaded;
+        // a later reload re-reads the persisted prefs via refreshConfigFromPrefs.
+        sourceOrNull(Source.YOUTUBE)?.let { client ->
+            descriptor.applyCredentials(client, visitorData, cookie, accountName)
+        }
+        storedVisitorData = visitorData
+        storedCookie = cookie
+        storedAccountName = accountName
         visitorLoaded = !visitorData.isNullOrBlank()
     }
 
     suspend fun ensureVisitorData() {
         if (visitorLoaded) return
-        val innertube = SourceClients.find<InnertubeClient>(sources)
-        val v = innertube.fetchVisitorData()
+        val descriptor = descriptorOf(Source.YOUTUBE)
+        val client = sourceOrNull(Source.YOUTUBE) ?: return
+        val v = descriptor.fetchSessionToken(client)
         if (!v.isNullOrBlank()) {
-            innertube.visitorData = v
+            descriptor.applySessionToken(client, v)
             visitorLoaded = true
         }
     }
+
+    fun descriptorOf(source: Source): SongSourceDescriptor = SourceClients.descriptorOf(source)
+
+    /** Plugin descriptor by its plugin-owned stored identifier, or null when unknown. */
+    fun descriptorOfId(sourceId: String?): SongSourceDescriptor? = SourceClients.descriptorOfId(sourceId)
+
+    /** Source kind by stored identifier (plugin registry first, then built-in kinds). */
+    fun sourceOfId(sourceId: String?): Source? = SourceClients.sourceOfId(sourceId)
+
+    /** Applies a persisted YouTube visitorData value (null/blank clears it). */
+    fun applyVisitorData(value: String?) {
+        val descriptor = descriptorOf(Source.YOUTUBE)
+        sourceOrNull(Source.YOUTUBE)?.let { client ->
+            descriptor.applySessionToken(client, value)
+        }
+        storedVisitorData = value
+        visitorLoaded = !value.isNullOrBlank()
+    }
+
+    /** Current YouTube visitorData held by the client, if any. */
+    fun visitorData(): String? =
+        sourceOrNull(Source.YOUTUBE)?.let { client ->
+            descriptorOf(Source.YOUTUBE).sessionToken(client)
+        }
+
+    /** Clears the YouTube visitorData (settings "clear visitorData" action). */
+    fun clearVisitorData() = applyVisitorData(null)
 
     // Track loudness corrections (dB) keyed by full mediaId. Sources (probed):
     // YouTube innertube player loudnessDb (correction to -14 LUFS), and
     // ReplayGain tags on local files (see ReplayGainReader). Kuwo / Kugou /
     // QQ / NetEase responses expose no loudness/gain fields, so those
     // sources keep unity gain.
-    private val loudnessByMediaId = java.util.concurrent.ConcurrentHashMap<String, Double>()
+    private val loudnessByMediaId = ConcurrentHashMap<String, Double>()
 
     fun recordLoudness(mediaId: String, loudnessDb: Double?) {
         if (loudnessDb == null || loudnessDb.isNaN() || loudnessDb.isInfinite()) return
@@ -339,12 +500,12 @@ object StreamResolver {
      * quality-downgrade retry enabled, lower quality tiers are tried immediately.
      */
     private suspend fun resolveStreamFrom(
-        source: com.github.nothing3963.music.models.Source,
+        source: Source,
         rawId: String,
         mediaId: String,
         quality: String?
     ): String? {
-        val client = sourceOf(source)
+        val client = sourceOrNull(source) ?: return null
         val qualities = listOf(quality) +
             if (source in qualityRetryEnabled) qualityDegradationChain(source, quality) else emptyList()
         for (q in qualities) {
@@ -352,7 +513,7 @@ object StreamResolver {
             StreamCache.get(source, rawId, q)?.let { return it }
             val resolved = try {
                 withTimeoutOrNull(PLAY_ATTEMPT_TIMEOUT_MS) { client.resolveStream(rawId, q) }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Timber.w(e, "resolveStream %s q=%s failed", source.name, q)
@@ -372,7 +533,7 @@ object StreamResolver {
         val primary = com.github.nothing3963.music.db.splitArtistNames(artist).firstOrNull()
         val existing = try {
             com.github.nothing3963.music.db.resolveExistingSong(dao, title, primary, album, null)
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return null
@@ -380,7 +541,7 @@ object StreamResolver {
         val localId = com.github.nothing3963.music.db.parseSourceIds(existing.sourceIds)["LOCAL"] ?: return null
         if (!localFileExists(localId)) return null
         if (localId.contains('/') || localId.contains('\\')) {
-            return android.net.Uri.fromFile(java.io.File(localId)).toString()
+            return Uri.fromFile(File(localId)).toString()
         }
         return "content://media/external/audio/media/$localId"
     }
@@ -391,14 +552,14 @@ object StreamResolver {
         title: String?,
         artist: String?,
         album: String?,
-        qualityFor: (com.github.nothing3963.music.models.Source) -> String?
+        qualityFor: (Source) -> String?
     ): String? {
         val dao = librarySongDao ?: return null
         if (title.isNullOrBlank() || isBlacklisted(listOf(artist))) return null
         val primary = com.github.nothing3963.music.db.splitArtistNames(artist).firstOrNull()
         val existing = try {
             com.github.nothing3963.music.db.resolveExistingSong(dao, title, primary, album, null)
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return null
@@ -415,17 +576,17 @@ object StreamResolver {
 
     private suspend fun resolveInternal(
         mediaId: String,
-        qualityFor: (com.github.nothing3963.music.models.Source) -> String?,
+        qualityFor: (Source) -> String?,
         title: String?,
         artist: String?,
         album: String?,
         preferLocal: Boolean
     ): String? {
         val (source, id) = SongItem.fromMediaId(mediaId)
-        if (preferLocal && source != com.github.nothing3963.music.models.Source.LOCAL) {
+        if (preferLocal && source != Source.LOCAL) {
             mergedLocalUrl(title, artist, album)?.let { return it }
         }
-        if (source == com.github.nothing3963.music.models.Source.LOCAL) {
+        if (source == Source.LOCAL) {
             localPlayUrl(id)?.let { return it }
             return mergedNetworkUrl(mediaId, title, artist, album, qualityFor)
                 ?: fallbackByTitle(mediaId, title, artist, source, qualityFor)
@@ -444,7 +605,7 @@ object StreamResolver {
     private fun localPlayUrl(id: String): String? {
         if (id.isBlank() || !localFileExists(id)) return null
         return if (id.contains('/') || id.contains('\\')) {
-            android.net.Uri.fromFile(java.io.File(id)).toString()
+            Uri.fromFile(File(id)).toString()
         } else {
             "content://media/external/audio/media/$id"
         }
@@ -455,8 +616,8 @@ object StreamResolver {
     private suspend fun fallbackByTitle(
         mediaId: String,
         title: String?, artist: String?,
-        exclude: com.github.nothing3963.music.models.Source,
-        qualityFor: (com.github.nothing3963.music.models.Source) -> String?
+        exclude: Source,
+        qualityFor: (Source) -> String?
     ): String? {
         val cleanTitle = title?.takeIf { it.isNotBlank() } ?: return null
         val order = com.github.nothing3963.music.network.streamSourceOrder(
@@ -464,16 +625,16 @@ object StreamResolver {
         )
         for (src in order) {
             try {
-                val s = sourceOf(src)
+                val s = sourceOrNull(src) ?: continue
                 // The source matches its own search results; the resolver only picks the source order.
                 val song = s.searchBest(cleanTitle, artist) ?: continue
                 val u = resolveStreamFrom(src, song.id, mediaId, qualityFor(src)) ?: continue
-                com.github.nothing3963.music.network.NetLog.log("fallback ${src.name.lowercase()} q=$cleanTitle url=${u.take(60)}")
+                NetLog.log("fallback ${src.name.lowercase()} q=$cleanTitle url=${u.take(60)}")
                 return u
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                com.github.nothing3963.music.network.NetLog.log("fallback ${src.name.lowercase()} EXC ${e.javaClass.simpleName}: ${e.message}")
+                NetLog.log("fallback ${src.name.lowercase()} EXC ${e.javaClass.simpleName}: ${e.message}")
             }
         }
         return null
@@ -539,7 +700,7 @@ class MusicService : MediaLibraryService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var session: MediaLibrarySession? = null
-    private var notifProvider: androidx.media3.session.DefaultMediaNotificationProvider? = null
+    private var notifProvider: DefaultMediaNotificationProvider? = null
     private var player: ExoPlayer? = null
     private var cache: SimpleCache? = null
     private var lastMediaId: String? = null
@@ -556,7 +717,7 @@ class MusicService : MediaLibraryService() {
     @Volatile private var artworkRerunRequested = false
 
     private val loudnessProcessor = LoudnessProcessor()
-    private var normalizationJob: kotlinx.coroutines.Job? = null
+    private var normalizationJob: Job? = null
 
     private val mediaEvictor = MutableLruEvictor(1024L * 1024L * 1024L)
 
@@ -602,7 +763,7 @@ class MusicService : MediaLibraryService() {
                 MediaItemFactory.artistFromUri(dataSpec.uri),
                 MediaItemFactory.albumFromUri(dataSpec.uri)
             )
-                ?: throw java.io.IOException("No stream for $mediaId")
+                ?: throw IOException("No stream for $mediaId")
             if (url.startsWith("content://media/external/audio/media/")) {
                 // ReplayGain loudness correction from file tags, when tagged.
                 ReplayGainReader.probe(contentResolver, Uri.parse(url))?.let { StreamResolver.recordLoudness(mediaId, it) }
@@ -612,12 +773,12 @@ class MusicService : MediaLibraryService() {
         val cacheDs = CacheDataSource.Factory().setCache(cache!!).setUpstreamDataSourceFactory(resolving)
         val mediaSourceFactory = ProgressiveMediaSource.Factory(cacheDs)
 
-        val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+        val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
-                context: android.content.Context,
+                context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParams: Boolean
-            ): androidx.media3.exoplayer.audio.AudioSink =
+            ): AudioSink =
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
@@ -640,7 +801,16 @@ class MusicService : MediaLibraryService() {
                                 if (Prefs.readAsync(this@MusicService, Settings.AutoSkipNextOnError, false)) {
                                     withContext(Dispatchers.Main) {
                                         val p = player ?: return@withContext
-                                        if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+                                        val ids = (0 until p.mediaItemCount).map { p.getMediaItemAt(it)?.mediaId ?: "" }
+                                        val view = QueueView.build(ids, StreamResolver.globalEnabled, p.currentMediaItemIndex)
+                                        val nextVisible = view.nextAfter(p.currentMediaItemIndex)
+                                        when {
+                                            nextVisible >= 0 -> { p.seekTo(nextVisible, 0L); p.play() }
+                                            p.repeatMode == Player.REPEAT_MODE_ALL && view.visibleIndices.isNotEmpty() -> {
+                                                p.seekTo(view.visibleIndices.first(), 0L); p.play()
+                                            }
+                                            p.hasNextMediaItem() -> p.seekToNextMediaItem()
+                                        }
                                     }
                                 }
                             } catch (e: Exception) { }
@@ -682,6 +852,29 @@ class MusicService : MediaLibraryService() {
                     }
 
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                        StreamResolver.rebuildQueueView(this@MusicService.player)
+                        // Auto-advance onto a parked (source-off) item: jump
+                        // to the next visible one, or to the last visible
+                        // one when none follows, instead of letting the
+                        // resolver fail with "No stream". Detect it via
+                        // isPlayable — the view itself exempts the current
+                        // index, so view membership would never flag it.
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                            item != null &&
+                            this@MusicService.player?.shuffleModeEnabled != true &&
+                            this@MusicService.player?.repeatMode != Player.REPEAT_MODE_ONE
+                        ) {
+                            val p = this@MusicService.player ?: return
+                            val cur = p.currentMediaItemIndex
+                            if (!QueueView.isPlayable(item.mediaId, StreamResolver.globalEnabled)) {
+                                val next = StreamResolver.queueView.value.nextOrLast(cur)
+                                if (next >= 0) {
+                                    p.seekTo(next, 0L)
+                                    p.play()
+                                    return
+                                }
+                            }
+                        }
                         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                             StreamResolver.pendingNext.value = null
                         } else if (applyPendingNext(item, reason)) {
@@ -723,7 +916,8 @@ class MusicService : MediaLibraryService() {
                         }
                     }
 
-                    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                        StreamResolver.rebuildQueueView(this@MusicService.player)
                         saveQueue()
                     }
                 })
@@ -777,7 +971,7 @@ class MusicService : MediaLibraryService() {
                 Futures.immediateFuture(LibraryResult.ofItemList(emptyList(), params))
         }
 
-        val provider = androidx.media3.session.DefaultMediaNotificationProvider(this)
+        val provider = DefaultMediaNotificationProvider(this)
         provider.setSmallIcon(StreamResolver.notificationIconRes)
         notifProvider = provider
         setMediaNotificationProvider(provider)
@@ -803,6 +997,11 @@ class MusicService : MediaLibraryService() {
                 }
             }
         }
+    }
+
+    /** Rebuilds the playback-visibility view from the live player (main thread). */
+    fun rebuildQueueView() {
+        StreamResolver.rebuildQueueView(player)
     }
 
     /** Raises the audio cache cap immediately; shrinkages apply from next launch. */
@@ -869,7 +1068,7 @@ class MusicService : MediaLibraryService() {
                     loudnessProcessor.snapshot()?.let { lastSnapshot = it }
                     delay(1000)
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 finalizeMeasured(targetId, lastSnapshot)
                 throw e
             }
@@ -1042,7 +1241,7 @@ class MusicService : MediaLibraryService() {
      * time by the caller. Returns the new event row id, or null when
      * listening-history recording is paused / on failure.
      */
-    private suspend fun recordEvent(mediaId: String, meta: androidx.media3.common.MediaMetadata?): Long? {
+    private suspend fun recordEvent(mediaId: String, meta: MediaMetadata?): Long? {
         try {
             if (Prefs.readAsync(this, Settings.PauseListenHistory, false)) return null
             val db = (application as App).database
@@ -1091,7 +1290,7 @@ class MusicService : MediaLibraryService() {
                         val key = com.github.nothing3963.music.db.artistKey(artistName)
                         val existingArtist = db.artistDao().getById(key)
                         db.artistDao().insert(
-                            com.github.nothing3963.music.db.entities.Artist(
+                            Artist(
                                 id = key,
                                 name = existingArtist?.name ?: artistName,
                                 sourceIds = com.github.nothing3963.music.db.mergeSourceIds(existingArtist?.sourceIds, source.name, null),
@@ -1104,7 +1303,7 @@ class MusicService : MediaLibraryService() {
                         )
                         db.mapDao().insertSongArtists(
                             listOf(
-                                com.github.nothing3963.music.db.entities.SongArtistMap(
+                                SongArtistMap(
                                     songId = dbKey, artistId = key, position = index
                                 )
                             )
@@ -1163,10 +1362,10 @@ class MusicService : MediaLibraryService() {
         notifProvider?.setSmallIcon(StreamResolver.notificationIconRes)
         // triggerNotificationUpdate must run on the application (main) thread;
         // callers may be on IO/background threads.
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             triggerNotificationUpdate()
         } else {
-            android.os.Handler(android.os.Looper.getMainLooper()).post { triggerNotificationUpdate() }
+            Handler(Looper.getMainLooper()).post { triggerNotificationUpdate() }
         }
     }
 

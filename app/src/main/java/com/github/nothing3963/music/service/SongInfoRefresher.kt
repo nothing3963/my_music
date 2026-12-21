@@ -1,19 +1,19 @@
 package com.github.nothing3963.music.service
 
 import com.github.nothing3963.music.db.MusicDatabase
+import com.github.nothing3963.music.db.albumKey
 import com.github.nothing3963.music.db.artistKey
 import com.github.nothing3963.music.db.artistRefsFrom
-import com.github.nothing3963.music.db.withNormalizedArtists
-import com.github.nothing3963.music.db.albumKey
 import com.github.nothing3963.music.db.dbKeyOf
 import com.github.nothing3963.music.db.entities.Album
 import com.github.nothing3963.music.db.entities.Artist
-import com.github.nothing3963.music.db.entities.SongArtistMap
 import com.github.nothing3963.music.db.entities.SongAlbumMap
+import com.github.nothing3963.music.db.entities.SongArtistMap
 import com.github.nothing3963.music.db.isMissingAlbum
 import com.github.nothing3963.music.db.mergeSourceIds
 import com.github.nothing3963.music.db.normalizeKeyPart
 import com.github.nothing3963.music.db.parseSourceIds
+import com.github.nothing3963.music.db.withNormalizedArtists
 import com.github.nothing3963.music.models.AlbumRef
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
@@ -163,7 +163,8 @@ class SongInfoRefresher(
                 for (src in order) {
                     if (src == Source.LOCAL) continue
                     val results = try {
-                        sources.songSource(src).searchSongs(query, 0).first
+                        // Unloaded (disabled) sources have no client: skip.
+                        sources.songSourceOrNull(src)?.searchSongs(query, 0)?.first ?: continue
                     } catch (e: Exception) {
                         continue
                     }
@@ -250,7 +251,8 @@ class SongInfoRefresher(
             val baseAlbum = row?.albumName ?: item.album?.title ?: ""
             val query = listOfNotNull(baseArtist.takeIf { it.isNotBlank() }, baseTitle).joinToString(" ").trim()
             if (query.isBlank()) return@withContext null
-            val results = sources.songSource(source).searchSongs(query, 0).first
+            val results = sources.songSourceOrNull(source)?.searchSongs(query, 0)?.first
+                ?: return@withContext null
             results.firstOrNull { it.id == rawId }
                 ?: results.firstOrNull { r ->
                     normalizeKeyPart(r.title) == normalizeKeyPart(baseTitle) &&

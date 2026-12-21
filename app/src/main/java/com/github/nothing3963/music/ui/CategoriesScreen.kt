@@ -30,6 +30,7 @@ import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.vm.categoryPlaylists
 import com.github.nothing3963.music.vm.rankingList
 import com.github.nothing3963.music.vm.tagGroups
+import com.github.nothing3963.music.models.KuwoTagGroup
 
 @Composable
 internal fun RankingContent(
@@ -75,7 +76,7 @@ internal fun CategoryContent(
     onOpen: (Route) -> Unit,
     pageMemory: PageSelectionMemory? = null,
 ) {
-    val groups by produceState<List<com.github.nothing3963.music.models.KuwoTagGroup>?>(null, source, enabled) {
+    val groups by produceState<List<KuwoTagGroup>?>(null, source, enabled) {
         value = if (!enabled) emptyList() else try { vm.tagGroups(source) } catch (e: Exception) { emptyList() }
     }
     // Group/tag selection is remembered per source in PageSelectionMemory,

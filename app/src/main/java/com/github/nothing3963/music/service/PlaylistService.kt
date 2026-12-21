@@ -1,5 +1,6 @@
 package com.github.nothing3963.music.service
 
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.db.MusicDatabase
 import com.github.nothing3963.music.db.dbKeyOf
 import com.github.nothing3963.music.db.entities.Playlist
@@ -9,8 +10,8 @@ import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.NetLog
 import com.github.nothing3963.music.playback.StreamResolver
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -47,7 +48,7 @@ class PlaylistService(
             }
         }
         var pl = createPlaylist(
-            title.ifBlank { localizedString(com.github.nothing3963.music.R.string.untitled_playlist, emptyArray()) },
+            title.ifBlank { localizedString(R.string.untitled_playlist, emptyArray()) },
             origin?.first?.name,
             origin?.second
         )
@@ -72,6 +73,11 @@ class PlaylistService(
         val src = pl.originSource?.let { runCatching { Source.valueOf(it) }.getOrNull() }
             ?: return@withContext -1
         val originId = pl.originId?.takeIf { it.isNotBlank() } ?: return@withContext -1
+        // A disabled (unloaded) origin source blocks syncing entirely: its
+        // plugin is gone, so the playlist can no longer be refreshed from
+        // the network. The local songs stay; playback of a disabled-source
+        // song falls back to enabled candidates via StreamResolver.
+        if (!sources.isSourceLoaded(src)) return@withContext -1
         val before = try { db.playlistDao().observeSongs(playlistId).first().size } catch (e: Exception) { 0 }
         val detail = try { sources.playlistDetail(src, originId, pl.name) } catch (e: Exception) {
             NetLog.log("sync playlist EXC ${e.javaClass.simpleName}: ${e.message}")

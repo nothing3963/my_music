@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
@@ -20,8 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import java.util.Locale
 import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.playback.MusicService
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.ui.DEFAULT_SEED_COLOR
 import com.github.nothing3963.music.ui.MainScreen
@@ -31,6 +32,7 @@ import com.github.nothing3963.music.utils.AppLocale
 import com.github.nothing3963.music.utils.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     /**
@@ -64,9 +66,9 @@ class MainActivity : ComponentActivity() {
             val disableScreenshot by Prefs.flow(ctx, Settings.DisableScreenshot, false).collectAsState(initial = false)
             LaunchedEffect(disableScreenshot) {
                 if (disableScreenshot) {
-                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
             }
             val systemDark = isSystemInDarkTheme()
@@ -152,5 +154,5 @@ fun applyAppIconAlias(ctx: Context, key: String) {
         } catch (e: Exception) { }
     }
     StreamResolver.notificationIconRes = StreamResolver.iconResForKey(key)
-    com.github.nothing3963.music.playback.MusicService.instance?.refreshNotificationIcon()
+    MusicService.instance?.refreshNotificationIcon()
 }

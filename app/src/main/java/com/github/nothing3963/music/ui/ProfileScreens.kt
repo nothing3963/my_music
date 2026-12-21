@@ -56,16 +56,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.session.MediaController
 import coil3.compose.AsyncImage
+import com.github.nothing3963.music.R
 import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.db.entities.Artist
 import com.github.nothing3963.music.models.SongItem
-import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
@@ -79,6 +80,7 @@ import com.github.nothing3963.music.vm.statsSongs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import kotlin.random.Random
 
 @Composable
@@ -86,7 +88,7 @@ fun ProfileScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) 
     val ctx = LocalContext.current
     val appIcon by Prefs.flow(ctx, Settings.AppIcon, "DEFAULT").collectAsState(initial = "DEFAULT")
     val showQuote by Prefs.flow(ctx, Settings.ShowProfileQuote, true).collectAsState(initial = true)
-    val quotes = stringArrayResource(com.github.nothing3963.music.R.array.profile_quotes)
+    val quotes = stringArrayResource(R.array.profile_quotes)
     var quoteIndex by remember { mutableIntStateOf(-1) }
     LaunchedEffect(active, showQuote, quotes.size) {
         if (!active || !showQuote || quotes.isEmpty()) return@LaunchedEffect
@@ -102,11 +104,11 @@ fun ProfileScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) 
         value = try { if (hasAudioPermission(ctx)) vm.localSongs().size else 0 } catch (e: Exception) { 0 }
     }
     val todayPlays by produceState(0) {
-        val cal = java.util.Calendar.getInstance()
-        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
-        cal.set(java.util.Calendar.MINUTE, 0)
-        cal.set(java.util.Calendar.SECOND, 0)
-        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
         val since = cal.timeInMillis
         value = try { vm.db.eventDao().statsSince(since, 100000).sumOf { it.playCount } } catch (e: Exception) { 0 }
     }
@@ -119,18 +121,18 @@ fun ProfileScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) 
                 Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(
                         model = when (appIcon.uppercase()) {
-                            "TEAL" -> com.github.nothing3963.music.R.mipmap.ic_launcher_teal
-                            "WHITE" -> com.github.nothing3963.music.R.drawable.icon_preview_white
-                            "PURPLE" -> com.github.nothing3963.music.R.mipmap.ic_launcher_purple
-                            "BLUE" -> com.github.nothing3963.music.R.mipmap.ic_launcher_blue
-                            "CREAM" -> com.github.nothing3963.music.R.mipmap.ic_launcher_cream
-                            else -> com.github.nothing3963.music.R.mipmap.ic_launcher
+                            "TEAL" -> R.mipmap.ic_launcher_teal
+                            "WHITE" -> R.drawable.icon_preview_white
+                            "PURPLE" -> R.mipmap.ic_launcher_purple
+                            "BLUE" -> R.mipmap.ic_launcher_blue
+                            "CREAM" -> R.mipmap.ic_launcher_cream
+                            else -> R.mipmap.ic_launcher
                         }, contentDescription = null,
                         modifier = Modifier.size(88.dp).clip(CircleShape).background(Color(0xFFBFD9F2)),
                         contentScale = ContentScale.Crop
                     )
                     Spacer(Modifier.height(14.dp))
-                    Text(stringResource(com.github.nothing3963.music.R.string.app_name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     if (showQuote) {
                         Spacer(Modifier.height(6.dp))
                         if (quoteIndex in quotes.indices) {
@@ -148,25 +150,25 @@ fun ProfileScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) 
                     // are not squeezed into a narrow single-row column.
                     Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            ProfileStat(localCount.toString(), stringResource(com.github.nothing3963.music.R.string.local), Modifier.weight(1f)) { onOpen(Route.LocalSongs) }
+                            ProfileStat(localCount.toString(), stringResource(R.string.local), Modifier.weight(1f)) { onOpen(Route.LocalSongs) }
                             VerticalDivider(Modifier.height(36.dp))
-                            ProfileStat(playlistCount.size.toString(), stringResource(com.github.nothing3963.music.R.string.playlists), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.PLAYLISTS) }
+                            ProfileStat(playlistCount.size.toString(), stringResource(R.string.playlists), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.PLAYLISTS) }
                         }
                         HorizontalDivider(Modifier.padding(vertical = 6.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            ProfileStat(likedCount.size.toString(), stringResource(com.github.nothing3963.music.R.string.tab_liked), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.LIKED) }
+                            ProfileStat(likedCount.size.toString(), stringResource(R.string.tab_liked), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.LIKED) }
                             VerticalDivider(Modifier.height(36.dp))
-                            ProfileStat(todayPlays.toString(), stringResource(com.github.nothing3963.music.R.string.today_plays), Modifier.weight(1f)) { onOpen(Route.HistoryStatsPage) }
+                            ProfileStat(todayPlays.toString(), stringResource(R.string.today_plays), Modifier.weight(1f)) { onOpen(Route.HistoryStatsPage) }
                         }
                     }
                 }
             }
         }
-        item { ProfileNavRow(Icons.Filled.Palette, stringResource(com.github.nothing3963.music.R.string.appearance_page)) { onOpen(Route.SettingsPage("appearance")) } }
-        item { ProfileNavRow(Icons.Filled.PlayArrow, stringResource(com.github.nothing3963.music.R.string.player_audio_title)) { onOpen(Route.SettingsPage("player")) } }
-        item { ProfileNavRow(Icons.Filled.List, stringResource(com.github.nothing3963.music.R.string.storage_title)) { onOpen(Route.SettingsPage("storage")) } }
-        item { ProfileNavRow(Icons.Filled.Shield, stringResource(com.github.nothing3963.music.R.string.privacy_page)) { onOpen(Route.SettingsPage("privacy")) } }
-        item { ProfileNavRow(Icons.Filled.MusicNote, stringResource(com.github.nothing3963.music.R.string.sources)) { onOpen(Route.SettingsPage("sources")) } }
+        item { ProfileNavRow(Icons.Filled.Palette, stringResource(R.string.appearance_page)) { onOpen(Route.SettingsPage("appearance")) } }
+        item { ProfileNavRow(Icons.Filled.PlayArrow, stringResource(R.string.player_audio_title)) { onOpen(Route.SettingsPage("player")) } }
+        item { ProfileNavRow(Icons.Filled.List, stringResource(R.string.storage_title)) { onOpen(Route.SettingsPage("storage")) } }
+        item { ProfileNavRow(Icons.Filled.Shield, stringResource(R.string.privacy_page)) { onOpen(Route.SettingsPage("privacy")) } }
+        item { ProfileNavRow(Icons.Filled.MusicNote, stringResource(R.string.sources)) { onOpen(Route.SettingsPage("sources")) } }
         item {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(24.dp),
@@ -216,13 +218,13 @@ fun HistoryStatsScreen(vm: AppViewModel, controller: MediaController?, onBack: (
     var filtering by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, stringResource(com.github.nothing3963.music.R.string.back)) }
+            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) }
             Row(
                 Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                HistoryStatsToggleIcon(Icons.Filled.History, stringResource(com.github.nothing3963.music.R.string.history), !showStats) { showStats = false }
-                HistoryStatsToggleIcon(Icons.Filled.BarChart, stringResource(com.github.nothing3963.music.R.string.stats), showStats) { showStats = true }
+                HistoryStatsToggleIcon(Icons.Filled.History, stringResource(R.string.history), !showStats) { showStats = false }
+                HistoryStatsToggleIcon(Icons.Filled.BarChart, stringResource(R.string.stats), showStats) { showStats = true }
             }
             Spacer(Modifier.weight(1f))
             FilterToggleButton(active = filtering, onClick = { filtering = !filtering })
@@ -253,7 +255,7 @@ fun HistoryContent(vm: AppViewModel, controller: MediaController?, onPlayList: (
                 OutlinedTextField(
                     value = filter, onValueChange = { filter = it },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    placeholder = { Text(stringResource(com.github.nothing3963.music.R.string.search_history_hint)) }, singleLine = true, shape = RoundedCornerShape(28.dp)
+                    placeholder = { Text(stringResource(R.string.search_history_hint)) }, singleLine = true, shape = RoundedCornerShape(28.dp)
                 )
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -284,7 +286,7 @@ fun HistoryContent(vm: AppViewModel, controller: MediaController?, onPlayList: (
                 if (filtered.isEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(top = 96.dp), contentAlignment = Alignment.Center) {
-                            Text(stringResource(com.github.nothing3963.music.R.string.history_empty_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.history_empty_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -304,10 +306,10 @@ fun ArtistBlacklistScreen(vm: AppViewModel, onBack: () -> Unit) {
     val allArtists by vm.db.artistDao().observeAll().collectAsState(initial = emptyList())
     val names = allArtists.filter { it.blacklisted }.map { it.name }.sorted()
     Column(Modifier.fillMaxSize()) {
-        OrigTopBar(stringResource(com.github.nothing3963.music.R.string.artist_blacklist), onBack)
+        OrigTopBar(stringResource(R.string.artist_blacklist), onBack)
         if (names.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(stringResource(com.github.nothing3963.music.R.string.artist_blacklist_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.artist_blacklist_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
@@ -323,7 +325,7 @@ fun ArtistBlacklistScreen(vm: AppViewModel, onBack: () -> Unit) {
                         Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         IconButton(onClick = {
                             scope.launch(Dispatchers.IO) { vm.removeArtistFromBlacklist(name) }
-                        }) { Icon(Icons.Filled.Close, stringResource(com.github.nothing3963.music.R.string.remove_from_blacklist)) }
+                        }) { Icon(Icons.Filled.Close, stringResource(R.string.remove_from_blacklist)) }
                     }
                 }
             }
@@ -343,19 +345,19 @@ fun StatsContent(vm: AppViewModel, controller: MediaController?, onPlayList: (Li
     val songs by produceState<List<SongItem>>(emptyList(), days) {
         value = try { vm.statsSongs(days) } catch (e: Exception) { emptyList() }
     }
-    val artists by produceState<List<Pair<com.github.nothing3963.music.db.entities.Artist, Long>>>(emptyList(), days) {
+    val artists by produceState<List<Pair<Artist, Long>>>(emptyList(), days) {
         value = try { vm.statsArtists(days) } catch (e: Exception) { emptyList() }
     }
     Column(Modifier.fillMaxSize()) {
-        val rangeWeek1 = stringResource(com.github.nothing3963.music.R.string.stats_range_week_1)
-        val rangeMonth1 = stringResource(com.github.nothing3963.music.R.string.stats_range_month_1)
-        val rangeMonths3 = stringResource(com.github.nothing3963.music.R.string.stats_range_months_3)
-        val rangeMonths6 = stringResource(com.github.nothing3963.music.R.string.stats_range_months_6)
+        val rangeWeek1 = stringResource(R.string.stats_range_week_1)
+        val rangeMonth1 = stringResource(R.string.stats_range_month_1)
+        val rangeMonths3 = stringResource(R.string.stats_range_months_3)
+        val rangeMonths6 = stringResource(R.string.stats_range_months_6)
         if (filtering) {
             OutlinedTextField(
                 value = filter, onValueChange = { filter = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                placeholder = { Text(stringResource(com.github.nothing3963.music.R.string.local_search_hint)) }, singleLine = true, shape = RoundedCornerShape(28.dp)
+                placeholder = { Text(stringResource(R.string.local_search_hint)) }, singleLine = true, shape = RoundedCornerShape(28.dp)
             )
         }
         PillTabBar(
@@ -366,8 +368,8 @@ fun StatsContent(vm: AppViewModel, controller: MediaController?, onPlayList: (Li
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
         ) { key -> days = key.toInt() }
         LazyColumn(Modifier.fillMaxSize()) {
-            item { Text(stringResource(com.github.nothing3963.music.R.string.most_played_songs), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) }
-            if (songs.isEmpty()) item { Text(stringResource(com.github.nothing3963.music.R.string.stats_empty), Modifier.padding(horizontal = 16.dp)) }
+            item { Text(stringResource(R.string.most_played_songs), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) }
+            if (songs.isEmpty()) item { Text(stringResource(R.string.stats_empty), Modifier.padding(horizontal = 16.dp)) }
             val visibleSongs = songs
                 .filterNot { com.github.nothing3963.music.db.dbKeyOf(it) in removedSongKeys }
                 .filter {
@@ -393,7 +395,7 @@ fun StatsContent(vm: AppViewModel, controller: MediaController?, onPlayList: (Li
                 )
             }
             item {
-                Text(stringResource(com.github.nothing3963.music.R.string.most_played_artists), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
+                Text(stringResource(R.string.most_played_artists), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
             }
             val visibleArtists = artists
                 .filterNot { it.first.id in removedArtistKeys }
@@ -417,9 +419,9 @@ fun StatsContent(vm: AppViewModel, controller: MediaController?, onPlayList: (Li
                     }
                     var menuOpen by remember(artist.id) { mutableStateOf(false) }
                     Box {
-                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, stringResource(com.github.nothing3963.music.R.string.remove_record)) }
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.remove_record)) }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(text = { Text(stringResource(com.github.nothing3963.music.R.string.remove_record)) }, onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.remove_record)) }, onClick = {
                                 menuOpen = false
                                 removedArtistKeys += artist.id
                                 scope.launch(Dispatchers.IO) { vm.removeArtistHistory(artist.name) }

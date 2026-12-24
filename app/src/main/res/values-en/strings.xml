@@ -87,6 +87,10 @@
     <string name="play_pause">Play/Pause</string>
     <string name="repeat_mode">Repeat Mode</string>
     <string name="translate_lyrics">Translate Lyrics</string>
+    <string name="lyrics_source_switch">Switch Lyrics Source</string>
+    <string name="lyrics_source_auto">Auto</string>
+    <string name="lyrics_source_lrclib">LrcLib</string>
+    <string name="lyrics_source_unavailable">No lyrics from this source</string>
     <string name="nothing_playing">Nothing Playing</string>
     <string name="add_to_library">Add to Library</string>
     <string name="add_all_to_library">Add All to Library</string>
@@ -315,6 +319,18 @@
     <string name="privacy_page">Privacy</string>
     <string name="appearance_page">Appearance</string>
     <string name="show_lyrics_default">Show lyrics by default</string>
+    <string name="screen_orientation">Interface orientation</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="landscape_cover_side">Landscape player cover position</string>
+    <string name="cover_side_left">Left</string>
+    <string name="cover_side_right">Right</string>
+    <string name="landscape_nav_side">Landscape navigation bar position</string>
+    <string name="home_landscape_sidebar">Landscape home sidebar</string>
+    <string name="edge_inset_title">Edge inset</string>
+    <string name="edge_inset_sub">Inset the whole UI on all edges (physical px); tune per device cutout, 0 = none</string>
+    <string name="home_controls_left">Left sidebar</string>
+    <string name="home_controls_top">Top</string>
     <string name="artists_empty">Artists will show up here</string>
     <string name="albums_empty">Albums will show up here</string>
     <string name="liked_empty">Your favorite songs will show up here</string>
@@ -366,12 +382,13 @@
     <string name="cookie_unset">Not set</string>
     <string name="qr_login">Scan QR</string>
     <string name="qr_waiting">Waiting for scan…</string>
-    <string name="qr_scanned">Scanned, confirm in the Kugou app</string>
+    <string name="qr_scanned">Scanned, confirm in the corresponding app</string>
     <string name="qr_expired">QR code expired</string>
     <string name="qr_success">Logged in</string>
     <string name="qr_failed">Failed to get QR code</string>
     <string name="qr_refresh">Refresh QR code</string>
     <string name="section_misc">MISC</string>
+    <string name="section_orientation">SCREEN ORIENTATION</string>
     <string name="section_theme">THEME</string>
     <string name="disable_screenshot">Disable screenshot</string>
     <string name="disable_screenshot_sub">"When this option is on, screenshots and the app's view in Recents are disabled."</string>
@@ -458,6 +475,12 @@
     <string name="enable_lyrics">Enable Lyrics</string>
     <string name="kuwo_use_bodian">Use Bodian for playback URLs</string>
     <string name="kuwo_use_bodian_sub">Fall back to Bodian\'s signed audio URL when Kuwo\'s own API returns no playback address</string>
+    <string name="kugou_use_7a">Use 7A API for imports</string>
+    <string name="kugou_use_7a_sub">Import playlists through the third-party 7A API without login; falls back to the official API on failure</string>
+    <string name="qq_use_7a">Use 7A API for imports</string>
+    <string name="qq_use_7a_sub">Import playlists through the third-party 7A API without login; falls back to the official API on failure</string>
+    <string name="ignore_when_logged_out">Ignore this source while logged out</string>
+    <string name="ignore_when_logged_out_sub">While logged out, skip this source\'s search, rankings and imports entirely</string>
     <string name="section_lyrics">Lyrics</string>
     <string name="download_all">Download All</string>
     <string name="download_all_started">Downloading all songs…</string>

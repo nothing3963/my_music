@@ -35,7 +35,7 @@ suspend fun AppViewModel.saveAsPlaylist(
  */
 suspend fun AppViewModel.syncPlaylist(playlistId: String): Int = playlists.syncPlaylist(playlistId)
 
-suspend fun AppViewModel.fetchLyrics(item: SongItem): ParsedLyrics? = lyricsSvc.fetchLyrics(item)
+suspend fun AppViewModel.fetchLyrics(item: SongItem, sourceOverride: String? = null): ParsedLyrics? = lyricsSvc.fetchLyrics(item, sourceOverride)
 
 fun AppViewModel.download(
     item: SongItem,

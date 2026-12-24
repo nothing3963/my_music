@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -112,6 +113,15 @@ fun ProfileScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) 
         val since = cal.timeInMillis
         value = try { vm.db.eventDao().statsSince(since, 100000).sumOf { it.playCount } } catch (e: Exception) { 0 }
     }
+    val adaptive = LocalWindowAdaptive.current
+    val settingsEntries = listOf(
+        Triple(Icons.Filled.Palette, stringResource(R.string.appearance_page), "appearance"),
+        Triple(Icons.Filled.PlayArrow, stringResource(R.string.player_audio_title), "player"),
+        Triple(Icons.Filled.List, stringResource(R.string.storage_title), "storage"),
+        Triple(Icons.Filled.Shield, stringResource(R.string.privacy_page), "privacy"),
+        Triple(Icons.Filled.MusicNote, stringResource(R.string.sources), "sources")
+    )
+    CenteredMaxWidth(adaptive.contentMaxWidth) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Surface(
@@ -145,30 +155,60 @@ fun ProfileScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) 
                             )
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
-                    // Two rows so long English labels (Favorites / Playlists)
-                    // are not squeezed into a narrow single-row column.
-                    Column(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(if (adaptive.isLandscape) 8.dp else 18.dp))
+                    if (adaptive.isLandscape) {
+                        // Landscape: keep all four stats on one line (no wrap to
+                        // a second row) and each stat horizontal (count + label
+                        // side by side) so the header stays short.
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            ProfileStat(localCount.toString(), stringResource(R.string.local), Modifier.weight(1f)) { onOpen(Route.LocalSongs) }
-                            VerticalDivider(Modifier.height(36.dp))
-                            ProfileStat(playlistCount.size.toString(), stringResource(R.string.playlists), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.PLAYLISTS) }
+                            ProfileStat(localCount.toString(), stringResource(R.string.local), Modifier.weight(1f), horizontal = true) { onOpen(Route.LocalSongs) }
+                            VerticalDivider(Modifier.height(28.dp))
+                            ProfileStat(playlistCount.size.toString(), stringResource(R.string.playlists), Modifier.weight(1f), horizontal = true) { onOpenSongsTab(SongsTab.PLAYLISTS) }
+                            VerticalDivider(Modifier.height(28.dp))
+                            ProfileStat(likedCount.size.toString(), stringResource(R.string.tab_liked), Modifier.weight(1f), horizontal = true) { onOpenSongsTab(SongsTab.LIKED) }
+                            VerticalDivider(Modifier.height(28.dp))
+                            ProfileStat(todayPlays.toString(), stringResource(R.string.today_plays), Modifier.weight(1f), horizontal = true) { onOpen(Route.HistoryStatsPage) }
                         }
-                        HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            ProfileStat(likedCount.size.toString(), stringResource(R.string.tab_liked), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.LIKED) }
-                            VerticalDivider(Modifier.height(36.dp))
-                            ProfileStat(todayPlays.toString(), stringResource(R.string.today_plays), Modifier.weight(1f)) { onOpen(Route.HistoryStatsPage) }
+                    } else {
+                        // Portrait: two rows so long English labels (Favorites /
+                        // Playlists) are not squeezed into a narrow column.
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                ProfileStat(localCount.toString(), stringResource(R.string.local), Modifier.weight(1f)) { onOpen(Route.LocalSongs) }
+                                VerticalDivider(Modifier.height(36.dp))
+                                ProfileStat(playlistCount.size.toString(), stringResource(R.string.playlists), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.PLAYLISTS) }
+                            }
+                            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                ProfileStat(likedCount.size.toString(), stringResource(R.string.tab_liked), Modifier.weight(1f)) { onOpenSongsTab(SongsTab.LIKED) }
+                                VerticalDivider(Modifier.height(36.dp))
+                                ProfileStat(todayPlays.toString(), stringResource(R.string.today_plays), Modifier.weight(1f)) { onOpen(Route.HistoryStatsPage) }
+                            }
                         }
                     }
                 }
             }
         }
-        item { ProfileNavRow(Icons.Filled.Palette, stringResource(R.string.appearance_page)) { onOpen(Route.SettingsPage("appearance")) } }
-        item { ProfileNavRow(Icons.Filled.PlayArrow, stringResource(R.string.player_audio_title)) { onOpen(Route.SettingsPage("player")) } }
-        item { ProfileNavRow(Icons.Filled.List, stringResource(R.string.storage_title)) { onOpen(Route.SettingsPage("storage")) } }
-        item { ProfileNavRow(Icons.Filled.Shield, stringResource(R.string.privacy_page)) { onOpen(Route.SettingsPage("privacy")) } }
-        item { ProfileNavRow(Icons.Filled.MusicNote, stringResource(R.string.sources)) { onOpen(Route.SettingsPage("sources")) } }
+        // Settings entries: two columns on wide/landscape windows (the
+        // 5th entry spans a single column), one column on phones.
+        if (adaptive.songListColumns >= 2) {
+            settingsEntries.chunked(2).forEach { pair ->
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        pair.forEach { entry ->
+                            Box(Modifier.weight(1f)) {
+                                ProfileNavRow(entry.first, entry.second) { onOpen(Route.SettingsPage(entry.third)) }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            settingsEntries.forEach { entry ->
+                item { ProfileNavRow(entry.first, entry.second) { onOpen(Route.SettingsPage(entry.third)) } }
+            }
+        }
         item {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(24.dp),
@@ -186,6 +226,7 @@ fun ProfileScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) 
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
     }
 }
 
@@ -217,7 +258,11 @@ fun HistoryStatsScreen(vm: AppViewModel, controller: MediaController?, onBack: (
     var showStats by remember { mutableStateOf(false) }
     var filtering by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Cap the header to the content column on wide windows so the
+        // back button / filter toggle stay near the list instead of
+        // hugging opposite tablet edges.
+        val headerMaxW = LocalWindowAdaptive.current.contentMaxWidth
+        Row(Modifier.fillMaxWidth().then(if (headerMaxW == androidx.compose.ui.unit.Dp.Unspecified) Modifier else Modifier.widthIn(max = headerMaxW)).align(Alignment.CenterHorizontally).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) }
             Row(
                 Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50)).padding(4.dp),
@@ -249,16 +294,19 @@ fun HistoryContent(vm: AppViewModel, controller: MediaController?, onPlayList: (
     }).filter { com.github.nothing3963.music.db.dbKeyOf(it.first) !in removedKeys }
     val grouped = filtered.groupBy { dayLabel(it.second) }
     val allSongs = filtered.map { it.first }
-    Box(Modifier.fillMaxSize()) {
+    // Wide windows: cap the rows to the content column (centered); compact
+    // keeps full width (Unspecified -> no widthIn).
+    val histMaxW = LocalWindowAdaptive.current.contentMaxWidth
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.fillMaxSize()) {
             if (filtering) {
                 OutlinedTextField(
                     value = filter, onValueChange = { filter = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().then(if (histMaxW == androidx.compose.ui.unit.Dp.Unspecified) Modifier else Modifier.widthIn(max = histMaxW)).align(Alignment.CenterHorizontally).padding(horizontal = 16.dp, vertical = 4.dp),
                     placeholder = { Text(stringResource(R.string.search_history_hint)) }, singleLine = true, shape = RoundedCornerShape(28.dp)
                 )
             }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(Modifier.fillMaxSize().then(if (histMaxW == androidx.compose.ui.unit.Dp.Unspecified) Modifier else Modifier.widthIn(max = histMaxW)).align(Alignment.CenterHorizontally), contentPadding = PaddingValues(bottom = 88.dp)) {
                 grouped.forEach { (day, entries) ->
                     item {
                         Text(day, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
@@ -312,7 +360,8 @@ fun ArtistBlacklistScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Text(stringResource(R.string.artist_blacklist_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            val blMaxW = LocalWindowAdaptive.current.contentMaxWidth
+            LazyColumn(Modifier.fillMaxSize().then(if (blMaxW == androidx.compose.ui.unit.Dp.Unspecified) Modifier else Modifier.widthIn(max = blMaxW)).align(Alignment.CenterHorizontally)) {
                 items(names) { name ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -353,10 +402,13 @@ fun StatsContent(vm: AppViewModel, controller: MediaController?, onPlayList: (Li
         val rangeMonth1 = stringResource(R.string.stats_range_month_1)
         val rangeMonths3 = stringResource(R.string.stats_range_months_3)
         val rangeMonths6 = stringResource(R.string.stats_range_months_6)
+        // Wide windows: cap filter field / pills / list to the content
+        // column (Unspecified -> full width on compact).
+        val statsMaxW = LocalWindowAdaptive.current.contentMaxWidth
         if (filtering) {
             OutlinedTextField(
                 value = filter, onValueChange = { filter = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().then(if (statsMaxW == androidx.compose.ui.unit.Dp.Unspecified) Modifier else Modifier.widthIn(max = statsMaxW)).align(Alignment.CenterHorizontally).padding(horizontal = 16.dp, vertical = 4.dp),
                 placeholder = { Text(stringResource(R.string.local_search_hint)) }, singleLine = true, shape = RoundedCornerShape(28.dp)
             )
         }
@@ -365,9 +417,9 @@ fun StatsContent(vm: AppViewModel, controller: MediaController?, onPlayList: (Li
                 7 to rangeWeek1, 30 to rangeMonth1, 90 to rangeMonths3, 180 to rangeMonths6
             ).map { (d, label) -> d.toString() to label },
             selectedKey = days.toString(),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            modifier = Modifier.fillMaxWidth().then(if (statsMaxW == androidx.compose.ui.unit.Dp.Unspecified) Modifier else Modifier.widthIn(max = statsMaxW)).align(Alignment.CenterHorizontally).padding(horizontal = 16.dp, vertical = 4.dp)
         ) { key -> days = key.toInt() }
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().then(if (statsMaxW == androidx.compose.ui.unit.Dp.Unspecified) Modifier else Modifier.widthIn(max = statsMaxW)).align(Alignment.CenterHorizontally)) {
             item { Text(stringResource(R.string.most_played_songs), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) }
             if (songs.isEmpty()) item { Text(stringResource(R.string.stats_empty), Modifier.padding(horizontal = 16.dp)) }
             val visibleSongs = songs

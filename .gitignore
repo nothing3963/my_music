@@ -15,3 +15,8 @@ gradle/gradle-daemon-jvm.properties
 captures/
 .externalNativeBuild/
 .cxx/
+hs_err_pid*.log
+replay_pid*.log
+emulator_test
+/bin/
+**/bin/

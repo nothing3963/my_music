@@ -3,17 +3,22 @@ package com.github.nothing3963.music.ui
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -120,6 +125,15 @@ fun OrigDetailScreen(
     val query = filter.trim()
     val visibleSongs = if (query.isBlank()) songs else songs.filter { songMatches(it, query) }
     val listState = rememberLazyListState()
+    val wideColumns = LocalWindowAdaptive.current.songListColumns
+    val adaptive = LocalWindowAdaptive.current
+    // Materialize the cover at roughly the on-screen size (cap ~640px).
+    // Row: the parallel Column and LazyColumn. The column stacks: cover,
+    // title row, subtitle texts, action row, filter field. In the
+    // low-height branch the cover block uses an aspectRatio modifier:
+    // see the modifier order note below.
+    val shortLandscape = adaptive.lowHeight
+    val coverSize = if (shortLandscape) 104.dp else 208.dp
     // Start fetching the next page once the visible area passes the midpoint of the loaded list
     // (instead of waiting until the bottom row scrolls into view).
     val reachedHalf by remember(loadMore) {
@@ -132,6 +146,140 @@ fun OrigDetailScreen(
     }
     LaunchedEffect(reachedHalf, loadMoreEpoch, filtering, loading, failed) {
         if (reachedHalf && !filtering && !loading && !failed && visibleSongs.isNotEmpty()) onLoadMore?.invoke()
+    }
+    // Wide windows (tablet / landscape): cover + title + meta and the batch
+    // actions stay pinned in a left info column while songs scroll in a
+    // single list column on the right, so the header never scrolls away and
+    // rows stay wide enough to read. Narrow windows keep the original
+    // single-column LazyColumn so pagination and scroll anchoring are unchanged.
+    if (wideColumns > 1) {
+        Row(Modifier.fillMaxSize()) {
+            // Left info column: a scrolling header (cover + title + meta) on
+            // top and the batch action row pinned at the foot, so "play all"
+            // stays visible even in a short landscape window; the song list
+            // scrolls independently on the right.
+            Column(
+                Modifier
+                    .widthIn(max = 320.dp)
+                    .fillMaxHeight()
+            ) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, top = 16.dp)
+                ) {
+                    var headerFailed by remember(headerImage) { mutableStateOf(false) }
+                    Box(
+                        Modifier.size(coverSize).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (headerImage.isNullOrBlank() || headerFailed) {
+                            Icon(Icons.Filled.MusicNote, null, Modifier.size(if (shortLandscape) 48.dp else 72.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            AsyncImage(
+                                model = headerImage, contentDescription = null,
+                                onError = { headerFailed = true },
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(if (shortLandscape) 12.dp else 16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, fontSize = if (shortLandscape) 20.sp else 24.sp, fontWeight = FontWeight.Bold, maxLines = if (shortLandscape) 2 else 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (onEditTitle != null) {
+                            IconButton(onClick = onEditTitle) { Icon(Icons.Filled.Edit, stringResource(R.string.rename_playlist)) }
+                        }
+                    }
+                    subtitle1?.let { Spacer(Modifier.height(10.dp)); Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    subtitle2?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Spacer(Modifier.height(16.dp))
+                }
+                if (songs.isNotEmpty() || overflowExtra != null) {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+                        ListActionRow(
+                            songs, saveTitle, vm, controller,
+                            overflowExtra = overflowExtra,
+                            overflowExtraLabelRes = overflowExtraLabelRes,
+                            origin = origin,
+                            hideSaveAsLocal = hideSaveAsLocal,
+                            syncPlaylistId = syncPlaylistId,
+                            coverUrl = coverUrl,
+                            filterActive = filtering,
+                            onToggleFilter = if (filterable && songs.isNotEmpty()) {
+                                {
+                                    filtering = !filtering
+                                    if (!filtering) filter = ""
+                                }
+                            } else null,
+                            onExpandAll = onExpandAll,
+                            onFetchAll = onFetchAll,
+                            fetchingAll = fetchingAll,
+                            onLoadMore = if (loadMore && onLoadMore != null) onLoadMore else null,
+                            loadingMore = loadingMore,
+                            onPlayAll = { full -> if (full.isNotEmpty()) onPlayList(full, 0) }
+                        )
+                        if (filterable && filtering) {
+                            Spacer(Modifier.height(12.dp))
+                            FilterTextField(value = filter, onValueChange = { filter = it })
+                        }
+                    }
+                }
+            }
+            // Right song list: one readable column, own scroll state, same
+            // midpoint pagination trigger as the narrow layout.
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxSize()) {
+                if (failed) {
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(errorLine1, style = MaterialTheme.typography.bodyLarge)
+                            errorLine2?.let { Spacer(Modifier.height(12.dp)); Text(it, style = MaterialTheme.typography.bodyLarge) }
+                        }
+                    }
+                } else if (loading) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    }
+                } else if (songs.isEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_songs_yet)) }
+                    }
+                } else if (visibleSongs.isEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_results)) }
+                    }
+                } else {
+                    itemsIndexed(visibleSongs) { i, item ->
+                        OrigSongRow(
+                            item, vm, controller, SongRowVariant.Play, SUB_ARTIST_ALBUM,
+                            onClick = {
+                                val mid = item.mediaId()
+                                if (selectedKey == mid) infoSongItem = item else selectedKey = mid
+                            },
+                            onOpen = onOpen,
+                            selected = selectedKey == item.mediaId(),
+                            onRemoveFromPlaylist = onRemoveSongFromPlaylist?.let { cb -> { cb(item) } },
+                            libraryContext = libraryContext
+                        )
+                    }
+                }
+                // Bottom shows only the loading spinner; manual load-more is the icon in the action row.
+                if (loadMore && loadingMore && !failed && !loading && visibleSongs.isNotEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
+        }
+        val wideInfoTarget = infoSongItem
+        if (wideInfoTarget != null) {
+            SongInfoDialog(vm, wideInfoTarget, { infoSongItem = null }, onOpen, libraryContext = libraryContext)
+        }
+        return
     }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item {
@@ -186,6 +334,8 @@ fun OrigDetailScreen(
                         onExpandAll = onExpandAll,
                         onFetchAll = onFetchAll,
                         fetchingAll = fetchingAll,
+                        onLoadMore = if (loadMore && onLoadMore != null) onLoadMore else null,
+                        loadingMore = loadingMore,
                         onPlayAll = { full -> if (full.isNotEmpty()) onPlayList(full, 0) }
                     )
                 }
@@ -232,12 +382,11 @@ fun OrigDetailScreen(
                 )
             }
         }
-        // Manual fallback for loading the next page; automatic loading starts at the list midpoint.
-        if (loadMore && !failed && !loading && visibleSongs.isNotEmpty()) {
+        // Bottom shows only the loading spinner; manual load-more is the icon in the action row.
+        if (loadMore && loadingMore && !failed && !loading && visibleSongs.isNotEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    if (loadingMore) CircularProgressIndicator()
-                    else TextButton(onClick = { onLoadMore?.invoke() }) { Text(stringResource(R.string.load_more)) }
+                    CircularProgressIndicator()
                 }
             }
         }
@@ -728,7 +877,7 @@ fun AddSongsToPlaylistDialog(vm: AppViewModel, playlistId: String, existingKeys:
                 if (filtered.isEmpty()) {
                     Text(stringResource(R.string.no_songs_to_add), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = if (LocalWindowAdaptive.current.lowHeight) 200.dp else 320.dp)) {
                         items(filtered) { s ->
                             val isSel = s.id in selected
                             Row(

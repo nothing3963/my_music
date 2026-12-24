@@ -87,6 +87,10 @@
     <string name="play_pause">播放/暫停</string>
     <string name="repeat_mode">迴圈模式</string>
     <string name="translate_lyrics">翻譯歌詞</string>
+    <string name="lyrics_source_switch">切換歌詞來源</string>
+    <string name="lyrics_source_auto">自動</string>
+    <string name="lyrics_source_lrclib">LrcLib</string>
+    <string name="lyrics_source_unavailable">該歌詞來源暫無歌詞</string>
     <string name="nothing_playing">暫無播放</string>
     <string name="add_to_library">新增到曲庫</string>
     <string name="add_all_to_library">全部新增到曲庫</string>
@@ -366,12 +370,13 @@
     <string name="cookie_unset">未設定</string>
     <string name="qr_login">掃碼登入</string>
     <string name="qr_waiting">等待掃碼…</string>
-    <string name="qr_scanned">已掃碼，請在酷狗 App 中確認</string>
+    <string name="qr_scanned">已掃碼，請在對應 App 中確認</string>
     <string name="qr_expired">二維碼已過期</string>
     <string name="qr_success">登入成功</string>
     <string name="qr_failed">二維碼獲取失敗</string>
     <string name="qr_refresh">重新整理二維碼</string>
     <string name="section_misc">其他</string>
+    <string name="section_orientation">螢幕方向</string>
     <string name="section_theme">主題</string>
     <string name="disable_screenshot">禁止截圖</string>
     <string name="disable_screenshot_sub">開啟後將禁用截圖及在最近任務中顯示應用畫面。</string>
@@ -410,6 +415,15 @@
         <item>願你被這個世界溫柔以待，也能溫柔以待這個世界</item>
     </string-array>
     <string name="player_text_alignment">播放頁文字對齊</string>
+    <string name="landscape_cover_side">橫屏播放頁封面位置</string>
+    <string name="cover_side_left">在左</string>
+    <string name="cover_side_right">在右</string>
+    <string name="landscape_nav_side">橫屏導覽列位置</string>
+    <string name="home_landscape_sidebar">橫屏首頁側欄</string>
+    <string name="edge_inset_title">邊緣退避</string>
+    <string name="edge_inset_sub">整個界面四周退避（實體像素），按裝置打孔位置手動調整，0 為不退避</string>
+    <string name="home_controls_left">置左</string>
+    <string name="home_controls_top">置頂</string>
     <string name="default_open_tab">預設開啟標籤</string>
     <string name="songs_tab_order">歌曲頁標籤順序</string>
     <string name="songs_tab_order_hint">調整曲庫、歌單等標籤的顯示順序</string>
@@ -458,6 +472,12 @@
     <string name="enable_lyrics">開啟歌詞</string>
     <string name="kuwo_use_bodian">使用波點取流</string>
     <string name="kuwo_use_bodian_sub">酷我官方介面取不到播放地址時，改用波點簽名地址兜底</string>
+    <string name="kugou_use_7a">匯入時使用 7A 介面</string>
+    <string name="kugou_use_7a_sub">透過第三方 7A 介面匯入歌單，無需登入；失敗時自動回退官方介面</string>
+    <string name="qq_use_7a">匯入時使用 7A 介面</string>
+    <string name="qq_use_7a_sub">透過第三方 7A 介面匯入歌單，無需登入；失敗時自動回退官方介面</string>
+    <string name="ignore_when_logged_out">未登入時忽略該音源</string>
+    <string name="ignore_when_logged_out_sub">未登入時跳過該音源的搜尋、榜單與匯入，不再回傳結果</string>
     <string name="section_lyrics">歌詞</string>
     <string name="download_all">全部下載</string>
     <string name="download_all_started">開始下載全部歌曲…</string>

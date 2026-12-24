@@ -11,12 +11,15 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,10 +49,13 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenu
@@ -83,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -105,6 +112,9 @@ import com.github.nothing3963.music.models.AlbumRef
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.ParsedLyrics
+import com.github.nothing3963.music.network.LYRICS_CAPABLE_SOURCES
+import com.github.nothing3963.music.service.parseLyricsSourceOverrides
+import com.github.nothing3963.music.service.formatLyricsSourceOverrides
 import com.github.nothing3963.music.playback.EqualizerManager
 import com.github.nothing3963.music.playback.MusicService
 import com.github.nothing3963.music.utils.Prefs
@@ -125,6 +135,264 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Shared artwork area: drag/swipe to skip (same thresholds as narrow),
+ * vinyl spin when circular. Reused by wide two-pane shell.
+ */
+@Composable
+private fun CoverDragBox(
+    modifier: Modifier,
+    mediaId: String?,
+    swipeHandled: Boolean,
+    onSwipeHandled: (Boolean) -> Unit,
+    artwork: String?,
+    isCircleCover: Boolean,
+    spinAngle: Float,
+    controller: MediaController,
+    verticalAlignment: Alignment = Alignment.Center
+) {
+    Box(
+        modifier.pointerInput(mediaId) {
+            var totalX = 0f
+            var totalY = 0f
+            detectDragGestures(
+                onDragStart = { totalX = 0f; totalY = 0f },
+                onDragEnd = {
+                    if (!swipeHandled) {
+                        val ax = kotlin.math.abs(totalX)
+                        val ay = kotlin.math.abs(totalY)
+                        val threshold = 80f
+                        when {
+                            ax >= threshold && ax >= ay -> {
+                                seekToVisibleIndex(controller, if (totalX < 0) -1 else 1)
+                                onSwipeHandled(true)
+                            }
+                            ay >= threshold -> {
+                                seekToVisibleIndex(controller, if (totalY > 0) -1 else 1)
+                                onSwipeHandled(true)
+                            }
+                        }
+                    }
+                },
+                onDragCancel = { totalX = 0f; totalY = 0f }
+            ) { _, dragAmount ->
+                if (!swipeHandled) {
+                    totalX += dragAmount.x
+                    totalY += dragAmount.y
+                }
+            }
+        },
+        contentAlignment = verticalAlignment
+    ) {
+        BoxWithConstraints(contentAlignment = verticalAlignment) {
+            val coverSize = minOf(maxWidth, maxHeight) * 0.82f
+            Box(
+                Modifier.size(coverSize).clip(if (isCircleCover) CircleShape else RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = artwork, contentDescription = null,
+                    modifier = Modifier.fillMaxSize().then(if (isCircleCover) Modifier.rotate(spinAngle) else Modifier),
+                    contentScale = ContentScale.Crop
+                )
+                if (artwork.isNullOrBlank()) {
+                    Text("◎", style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Rolling current lyric shown above the cover in cover mode ("上方空白显示
+ * 歌词"). Shows the current line large with the previous/next lines faded
+ * around it, plus the translation when enabled. Blank (but height-reserved)
+ * while loading, or when the track has no lyrics, so the layout never
+ * jumps when the lyric arrives or the line changes.
+ */
+@Composable
+private fun CurrentLyricStrip(
+    modifier: Modifier,
+    loading: Boolean,
+    lyrics: ParsedLyrics?,
+    position: Long,
+    textAlign: TextAlign,
+    showTranslation: Boolean,
+    onClick: () -> Unit
+) {
+    val curIdx = lyrics?.lineIndexAt(position).let { if (it != null && it >= 0) it else 0 }
+    val line = lyrics?.lines?.getOrNull(curIdx)
+    val prevLine = lyrics?.lines?.getOrNull(curIdx - 1)
+    val nextLine = lyrics?.lines?.getOrNull(curIdx + 1)
+    val horizontal = when (textAlign) {
+        TextAlign.End -> Alignment.End
+        TextAlign.Start -> Alignment.Start
+        else -> Alignment.CenterHorizontally
+    }
+    val lyricsLabel = stringResource(R.string.view_lyrics)
+    Column(
+        modifier.clickable { onClick() }
+            .semantics { contentDescription = lyricsLabel },
+        horizontalAlignment = horizontal,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            prevLine?.text.orEmpty(),
+            textAlign = textAlign,
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            line?.text.orEmpty().ifBlank { if (loading) "…" else " " },
+            textAlign = textAlign,
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 2, overflow = TextOverflow.Ellipsis
+        )
+        if (showTranslation) {
+            Text(
+                line?.translation.orEmpty().ifBlank { " " },
+                textAlign = textAlign,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            nextLine?.text.orEmpty(),
+            textAlign = textAlign,
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Small cover thumb shown with the lyrics in lyrics mode ("显示歌词时显示封面小
+ * 图标"): above the lyrics in the wide shell, below them in the narrow shell.
+ * Tapping it returns to cover mode.
+ */
+@Composable
+private fun MiniCoverThumb(
+    modifier: Modifier,
+    artwork: String?,
+    isCircleCover: Boolean,
+    onClick: () -> Unit
+) {
+    val coverLabel = stringResource(R.string.view_cover)
+    Box(
+        modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier.size(56.dp)
+                .clip(if (isCircleCover) CircleShape else RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable { onClick() }
+                .semantics { contentDescription = coverLabel },
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = artwork, contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            if (artwork.isNullOrBlank()) {
+                Text("◎", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/**
+ * Shared lyrics area: loading skeleton, empty state, auto-centred lines.
+ * Reused by wide two-pane shell. When [showTranslation] is on (the global
+ * "translate lyrics" setting) each line with a provider translation shows
+ * it as a smaller secondary line under the original. Lines without a
+ * translation keep a blank spacer so toggling never jumps the list height.
+ */
+@Composable
+private fun LyricsBox(
+    modifier: Modifier,
+    loading: Boolean,
+    lyrics: ParsedLyrics?,
+    position: Long,
+    textAlign: TextAlign,
+    showTranslation: Boolean = false
+) {
+    Box(modifier) {
+        if (loading) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text(stringResource(R.string.loading_lyrics), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(24.dp))
+                Box(Modifier.width(260.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.width(180.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+            }
+        } else if (lyrics == null) {
+            Text("暂无歌词", Modifier.align(Alignment.Center))
+        } else {
+            val listState = rememberLazyListState()
+            val curIdx = lyrics.lineIndexAt(position)
+            LaunchedEffect(curIdx) {
+                if (curIdx > 0) {
+                    val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == curIdx }
+                    val viewportHeight = listState.layoutInfo.viewportSize.height
+                    if (info != null && viewportHeight > 0) {
+                        val itemCenter = info.offset + info.size / 2
+                        listState.animateScrollBy((itemCenter - viewportHeight / 2).toFloat())
+                    } else {
+                        listState.animateScrollToItem(curIdx)
+                    }
+                }
+            }
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(lyrics.lines) { i, line ->
+                    val isCurrent = i == curIdx
+                    val translation = if (showTranslation) line.translation?.takeIf { it.isNotBlank() } else null
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                        horizontalAlignment = when (textAlign) {
+                            TextAlign.End -> Alignment.End
+                            TextAlign.Start -> Alignment.Start
+                            else -> Alignment.CenterHorizontally
+                        }
+                    ) {
+                        Text(
+                            line.text.ifBlank { " " },
+                            textAlign = textAlign,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                        if (showTranslation) {
+                            Text(
+                                translation ?: " ",
+                                textAlign = textAlign,
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
 fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onShowQueueTab: () -> Unit = {}, onOpen: (Route) -> Unit) {
@@ -143,6 +411,8 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     val playingNow = tick >= 0 && c.isPlaying
     val coverStyle by Prefs.flow(ctx, Settings.PlayCoverStyle, "CIRCLE").collectAsState(initial = "CIRCLE")
     val isCircleCover = coverStyle != "SQUARE"
+    val landscapeCoverSide by Prefs.flow(ctx, Settings.LandscapeCoverSide, "LEFT").collectAsState(initial = "LEFT")
+    val coverOnLeft = landscapeCoverSide.uppercase() != "RIGHT"
     var spinAngle by remember(item?.mediaId) { mutableFloatStateOf(0f) }
     LaunchedEffect(playingNow, isCircleCover) {
         if (!playingNow || !isCircleCover) return@LaunchedEffect
@@ -167,8 +437,13 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         "END" -> TextAlign.End
         else -> TextAlign.Center
     }
-    var lyrics by remember(item?.mediaId) { mutableStateOf<ParsedLyrics?>(null) }
-    var lyricsLoading by remember(item?.mediaId) { mutableStateOf(false) }
+    val lyricsOverridesRaw by Prefs.flow(ctx, Settings.LyricsSourceOverrides, "").collectAsState(initial = "")
+    val lyricsSourceOverride = remember(item?.mediaId, lyricsOverridesRaw) {
+        item?.mediaId?.let { parseLyricsSourceOverrides(lyricsOverridesRaw)[it] }
+    }
+    var showLyricsSourceMenu by remember(item?.mediaId) { mutableStateOf(false) }
+    var lyrics by remember(item?.mediaId, lyricsSourceOverride) { mutableStateOf<ParsedLyrics?>(null) }
+    var lyricsLoading by remember(item?.mediaId, lyricsSourceOverride) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val (source, rawId) = SongItem.fromMediaId(item?.mediaId ?: "")
     val songItem = SongItem(
@@ -184,6 +459,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     val toastDownloadFailed = stringResource(R.string.download_failed)
     val toastSavedLib = stringResource(R.string.saved_to_library)
     val toastRemovedLib = stringResource(R.string.removed_from_library)
+    val toastLyricsUnavailable = stringResource(R.string.lyrics_source_unavailable)
     var showMore by remember { mutableStateOf(false) }
     val playingNoDownload by produceState(false, item?.mediaId, showMore) {
         value = showMore && (vm.hasValidLocalFile(songItem) || vm.isDownloaded(songItem))
@@ -200,11 +476,16 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     var toast by remember { mutableStateOf<String?>(null) }
     var swipeHandled by remember(item?.mediaId) { mutableStateOf(false) }
     LaunchedEffect(item?.mediaId) { swipeHandled = false }
-
-    LaunchedEffect(showLyrics, item?.mediaId) {
-        if (showLyrics && lyrics == null && !lyricsLoading) {
+    LaunchedEffect(showLyrics, item?.mediaId, lyricsSourceOverride) {
+        // Always fetch: cover mode shows the current lyric line above the
+        // cover, so lyrics are needed even before the user opens the full
+        // lyrics view (the old gate only fetched once showLyrics was on).
+        if (lyrics == null && !lyricsLoading) {
             lyricsLoading = true
-            lyrics = try { vm.fetchLyrics(songItem) } catch (e: Exception) { null }
+            lyrics = try { vm.fetchLyrics(songItem, lyricsSourceOverride) } catch (e: Exception) { null }
+            if (lyrics == null && !lyricsSourceOverride.isNullOrBlank() && !lyricsSourceOverride.equals("AUTO", ignoreCase = true)) {
+                toast = toastLyricsUnavailable
+            }
             lyricsLoading = false
         }
     }
@@ -216,102 +497,67 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        if (!showLyrics) {
-            Box(
-                Modifier.weight(1f).fillMaxWidth()
-                    .pointerInput(item?.mediaId) {
-                        var totalX = 0f
-                        var totalY = 0f
-                        detectDragGestures(
-                            onDragStart = { totalX = 0f; totalY = 0f },
-                            onDragEnd = {
-                                if (!swipeHandled) {
-                                    val ax = kotlin.math.abs(totalX)
-                                    val ay = kotlin.math.abs(totalY)
-                                    val threshold = 80f
-                                    when {
-                                        ax >= threshold && ax >= ay -> {
-                                            // Horizontal swipe: left (x<0) -> previous, right (x>0) -> next.
-                                            seekToVisibleIndex(c, if (totalX < 0) -1 else 1)
-                                            swipeHandled = true
-                                        }
-                                        ay >= threshold -> {
-                                            // Compose y grows downward: up (y<0) -> next, down (y>0) -> previous.
-                                            seekToVisibleIndex(c, if (totalY > 0) -1 else 1)
-                                            swipeHandled = true
-                                        }
-                                    }
-                                }
-                            },
-                            onDragCancel = { totalX = 0f; totalY = 0f }
-                        ) { _, dragAmount ->
-                            if (!swipeHandled) {
-                                totalX += dragAmount.x
-                                totalY += dragAmount.y
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.size(280.dp).clip(if (isCircleCover) CircleShape else RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                    AsyncImage(model = artwork, contentDescription = null, modifier = Modifier.fillMaxSize().then(if (isCircleCover) Modifier.rotate(spinAngle) else Modifier), contentScale = ContentScale.Crop)
-                    if (artwork.isNullOrBlank()) {
-                        Text("◎", style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+    val adaptive = LocalWindowAdaptive.current
+    val twoPane = adaptive.twoPanePlayer
+    val navBottom = navigationBarBottomDp()
+    // Lyrics action row under the lyrics list (both shells): lyrics-source
+    // switch next to the translate toggle. Picking a provider stores a
+    // per-song override (AUTO clears it) and the fetch effect above
+    // refetches from that single provider; the mini bar reads the same
+    // override so rolling lyrics stay in sync.
+    val lyricsActions: @Composable () -> Unit = {
+        val switchLabel = stringResource(R.string.lyrics_source_switch)
+        val autoLabel = stringResource(R.string.lyrics_source_auto)
+        val lrcLibLabel = stringResource(R.string.lyrics_source_lrclib)
+        val options = buildList {
+            add("AUTO" to autoLabel)
+            if (source in LYRICS_CAPABLE_SOURCES) add(source.storedId to sourceLabel(source))
+            add(Source.KUGOU.storedId to sourceLabel(Source.KUGOU))
+            add("LRCLIB" to lrcLibLabel)
+            add(Source.KUWO.storedId to sourceLabel(Source.KUWO))
+            add(Source.QQ.storedId to sourceLabel(Source.QQ))
+            add(Source.NETEASE.storedId to sourceLabel(Source.NETEASE))
+        }.distinctBy { it.first.uppercase() }
+        val providerKey = lyrics?.provider?.trim()?.uppercase()
+        val overrideKey = lyricsSourceOverride?.trim()?.uppercase()?.takeIf { it.isNotEmpty() && it != "AUTO" }
+        val selectedKey = overrideKey ?: providerKey ?: "AUTO"
+        Box {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { showLyricsSourceMenu = true }) {
+                    Icon(
+                        Icons.Filled.SwapHoriz, switchLabel,
+                        tint = if (overrideKey != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            }
-        } else {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                val l = lyrics
-                if (lyricsLoading) {
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(stringResource(R.string.loading_lyrics), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(24.dp))
-                        Box(Modifier.width(260.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
-                        Spacer(Modifier.height(14.dp))
-                        Box(Modifier.width(180.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
-                    }
-                } else if (l == null) {
-                    Text("暂无歌词", Modifier.align(Alignment.Center))
-                } else {
-                    val listState = rememberLazyListState()
-                    val curIdx = l.lineIndexAt(position)
-                    LaunchedEffect(curIdx) {
-                        if (curIdx > 0) {
-                            // Keep the current line near the vertical centre
-                            // of the viewport instead of pinning it to the top.
-                            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == curIdx }
-                            val viewportHeight = listState.layoutInfo.viewportSize.height
-                            if (info != null && viewportHeight > 0) {
-                                val itemCenter = info.offset + info.size / 2
-                                listState.animateScrollBy((itemCenter - viewportHeight / 2).toFloat())
-                            } else {
-                                listState.animateScrollToItem(curIdx)
-                            }
-                        }
-                    }
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        itemsIndexed(l.lines) { i, line ->
-                            Text(
-                                line.text.ifBlank { " " },
-                                textAlign = playerTextAlign,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = if (i == curIdx) FontWeight.Bold else FontWeight.Normal,
-                                color = if (i == curIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 IconButton(onClick = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.TranslateLyrics, !translate) } }) {
                     Icon(Icons.Filled.Translate, stringResource(R.string.translate_lyrics), tint = if (translate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreHoriz, stringResource(R.string.more)) }
+            }
+            DropdownMenu(expanded = showLyricsSourceMenu, onDismissRequest = { showLyricsSourceMenu = false }) {
+                options.forEach { (value, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        onClick = {
+                            showLyricsSourceMenu = false
+                            val mid = item?.mediaId
+                            if (!mid.isNullOrBlank()) {
+                                scope.launch(Dispatchers.IO) {
+                                    val cur = parseLyricsSourceOverrides(lyricsOverridesRaw).toMutableMap()
+                                    if (value.equals("AUTO", ignoreCase = true)) cur.remove(mid) else cur[mid] = value.uppercase()
+                                    Prefs.write(ctx, Settings.LyricsSourceOverrides, formatLyricsSourceOverrides(cur))
+                                }
+                            }
+                        },
+                        leadingIcon = { if (selectedKey == value.uppercase()) Icon(Icons.Filled.Check, null) }
+                    )
+                }
             }
         }
+    }
+    // Shared control column (title/artist/buttons/slider/transport) used by
+    // both the narrow single-column shell and the wide two-pane shell.
+    val controlColumn: @Composable (Modifier) -> Unit = { colModifier ->
+    Column(colModifier) {
         Text(
             title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
             textAlign = playerTextAlign, modifier = Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis
@@ -326,8 +572,9 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 } else Modifier),
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        val lowH = LocalWindowAdaptive.current.lowHeight
+        Spacer(Modifier.height(if (lowH) 6.dp else 14.dp))
+        Row(Modifier.fillMaxWidth().heightIn(min = if (lowH) 40.dp else 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onShowQueueTab() }) { Icon(Icons.Filled.QueueMusic, stringResource(R.string.now_playing)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { showLyrics = !showLyrics }) {
@@ -369,7 +616,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             Text(fmtDuration(sliderPos / 1000), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(fmtDuration(duration / 1000), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(if (lowH) 2.dp else 10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { scope.launch(Dispatchers.IO) { vm.toggleLike(songItem) } }) {
                 Icon(
@@ -379,11 +626,11 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             }
             IconButton(onClick = { seekToVisibleIndex(c, -1) }) { Icon(Icons.Filled.SkipPrevious, stringResource(R.string.previous), Modifier.size(32.dp)) }
             Box(
-                Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                Modifier.size(if (lowH) 52.dp else 64.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { if (c.isPlaying) c.pause() else c.play() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(R.string.play_pause), Modifier.size(36.dp))
+                Icon(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(R.string.play_pause), Modifier.size(if (lowH) 30.dp else 36.dp))
             }
             IconButton(onClick = { seekToVisibleIndex(c, 1) }) { Icon(Icons.Filled.SkipNext, stringResource(R.string.next), Modifier.size(32.dp)) }
             IconButton(onClick = {
@@ -398,21 +645,132 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                     tint = if (c.repeatMode == Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
                 )
             }
-            IconButton(onClick = {
-                val idx = c.currentMediaItemIndex
-                if (c.mediaItemCount > 1 && idx in 0 until c.mediaItemCount) {
-                    // Move to the next visible song first (same rule as skip-next),
-                    // then remove the original current item; ExoPlayer keeps the
-                    // new current item valid when an earlier index is removed.
-                    seekToVisibleIndex(c, 1)
-                    if (c.currentMediaItemIndex == idx) seekToVisibleIndex(c, -1)
-                    if (idx in 0 until c.mediaItemCount) c.removeMediaItem(idx)
+        }
+        Spacer(Modifier.height(if (lowH) 8.dp else 20.dp))
+    }
+    }
+
+    if (twoPane) {
+        // Wide/landscape: the artwork side is the main display (big cover,
+        // or the full lyrics list in lyrics mode); the controls side sits
+        // at the bottom with the complementary info above it — the current
+        // lyric line while the cover is showing, a small cover thumb while
+        // the lyrics list is showing. Both modes fetch lyrics.
+        // Settings.LandscapeCoverSide picks which side the artwork sits on;
+        // the showLyrics toggle switches the pane between the two modes.
+        val artworkPane: @Composable (Modifier) -> Unit = { paneModifier ->
+            Column(paneModifier) {
+                if (!showLyrics) {
+                    CoverDragBox(
+                        Modifier.fillMaxWidth().weight(1f),
+                        item?.mediaId, swipeHandled, { value -> swipeHandled = value },
+                        artwork, isCircleCover, spinAngle, c
+                    )
+                } else {
+                    LyricsBox(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        lyricsLoading, lyrics, position, playerTextAlign,
+                        showTranslation = translate
+                    )
+                    lyricsActions()
                 }
-            }) {
-                Icon(Icons.Filled.Delete, stringResource(R.string.remove_from_queue))
             }
         }
-        Spacer(Modifier.height(20.dp))
+        // Complementary display above the transport controls on the
+        // right pane: cover mode -> the rolling current lyric line;
+        // lyrics mode -> a small cover thumb (tap returns to cover).
+        val controlsTopSlot: @Composable () -> Unit = {
+            if (!showLyrics) {
+                CurrentLyricStrip(
+                    Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                    lyricsLoading, lyrics, position, playerTextAlign,
+                    showTranslation = translate,
+                    onClick = { showLyrics = true }
+                )
+            } else {
+                MiniCoverThumb(
+                    Modifier.padding(top = 6.dp, bottom = 10.dp),
+                    artwork, isCircleCover,
+                    onClick = { showLyrics = false }
+                )
+            }
+        }
+        val controlsPane: @Composable (Modifier) -> Unit = { paneModifier ->
+            // Short landscape: scrollable column so the transport row
+            // stays reachable instead of being clipped off the bottom.
+            // fillMaxHeight keeps the bottom-anchored look when it fits;
+            // Spacer(weight) inside a scrollable Column would collapse to
+            // zero (unbounded height), so use BoxWithConstraints instead.
+            // Cover mode: the lyric strip sits above the controls in the
+            // remaining blank area; scrolling is unnecessary there because
+            // controls stay visible below the strip even at low heights
+            // (the cover on the left keeps the big display). Lyrics mode
+            // keeps the scrollable column so the little cover thumb on top
+            // never clips the transport row at very short heights.
+            val lowH = LocalWindowAdaptive.current.lowHeight
+            if (lowH && showLyrics) {
+                Column(paneModifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    controlsTopSlot()
+                    Spacer(Modifier.height(8.dp))
+                    controlColumn(Modifier.fillMaxWidth())
+                }
+            } else {
+                Column(paneModifier.fillMaxHeight()) {
+                    controlsTopSlot()
+                    Spacer(Modifier.weight(1f))
+                    controlColumn(Modifier.fillMaxWidth())
+                }
+            }
+        }
+        // Landscape: no side cutout avoidance on either pane (small
+        // punch-hole on a short edge is fine under cover art and
+        // beside controls; tested 2026-12-25). Only the gesture-bar
+        // bottom inset is shared, so transport never sits under it.
+        Row(Modifier.fillMaxSize().padding(bottom = navBottom)) {
+            if (coverOnLeft) {
+                artworkPane(Modifier.weight(1f).fillMaxHeight())
+                Spacer(Modifier.width(24.dp))
+                controlsPane(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 20.dp))
+            } else {
+                controlsPane(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 20.dp))
+                Spacer(Modifier.width(24.dp))
+                artworkPane(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    } else
+    Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = navBottom)) {
+        if (!showLyrics) {
+            CoverDragBox(
+                Modifier.weight(1f).fillMaxWidth(),
+                item?.mediaId, swipeHandled, { value -> swipeHandled = value },
+                artwork, isCircleCover, spinAngle, c,
+                // Portrait shell: sit the cover near the bottom of its
+                // weighted area instead of dead-center, so it reads as
+                // resting just above the lyric strip instead of floating
+                // high. The drag box still spans the full area.
+                verticalAlignment = Alignment.BottomCenter
+            )
+            Spacer(Modifier.height(8.dp))
+            CurrentLyricStrip(
+                Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                lyricsLoading, lyrics, position, playerTextAlign,
+                showTranslation = translate,
+                onClick = { showLyrics = true }
+            )
+        } else {
+            LyricsBox(
+                Modifier.weight(1f).fillMaxWidth(),
+                lyricsLoading, lyrics, position, playerTextAlign,
+                showTranslation = translate
+            )
+            lyricsActions()
+            MiniCoverThumb(
+                Modifier.padding(top = 10.dp, bottom = 6.dp),
+                artwork, isCircleCover,
+                onClick = { showLyrics = false }
+            )
+        }
+        controlColumn(Modifier.fillMaxWidth())
     }
 
     if (showSleep) {
@@ -424,7 +782,8 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             onDismissRequest = { showSleep = false },
             title = { Text(stringResource(R.string.sleep_timer)) },
             text = {
-                Column {
+                val dlgMaxH = if (LocalWindowAdaptive.current.lowHeight) 240.dp else 360.dp
+                Column(Modifier.heightIn(max = dlgMaxH).verticalScroll(rememberScrollState())) {
                     listOf(0, 5, 10, 15, 30, 45, 60).forEach { m ->
                         Row(
                             Modifier.fillMaxWidth().clickable { sleepMins = m; showSleep = false; toast = if (m == 0) sleepCancelledStr else sleepStopAfterFmt.format(m) }.padding(vertical = 12.dp),
@@ -450,7 +809,8 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             onDismissRequest = { showTempo = false },
             title = { Text(stringResource(R.string.tempo_pitch)) },
             text = {
-                Column {
+                val dlgMaxH = if (LocalWindowAdaptive.current.lowHeight) 240.dp else 360.dp
+                Column(Modifier.heightIn(max = dlgMaxH).verticalScroll(rememberScrollState())) {
                     Text(stringResource(R.string.tempo_speed_fmt, String.format(Locale.US, "%.2f", speed)))
                     Slider(value = speed, onValueChange = {
                         speed = it
@@ -482,7 +842,8 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             onDismissRequest = { showEqualizer = false; EqualizerManager.persist() },
             title = { Text(stringResource(R.string.equalizer)) },
             text = {
-                Column(Modifier.fillMaxWidth()) {
+                val dlgLowH = LocalWindowAdaptive.current.lowHeight
+                Column(Modifier.fillMaxWidth().heightIn(max = if (dlgLowH) 300.dp else 460.dp).verticalScroll(rememberScrollState())) {
                     val bandInfo = info
                     if (bandInfo == null) {
                         Text(stringResource(R.string.equalizer_unavailable))
@@ -578,7 +939,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                                         enabled = eqState.enabled,
                                         onValueChange = { v -> EqualizerManager.setBand(band, (v * 100).roundToInt()) },
                                         onValueChangeFinished = { EqualizerManager.persist() },
-                                        modifier = Modifier.height(180.dp).fillMaxWidth()
+                                        modifier = Modifier.height(if (dlgLowH) 120.dp else 180.dp).fillMaxWidth()
                                     )
                                     Text(freqText, style = MaterialTheme.typography.labelMedium)
                                 }
@@ -600,8 +961,9 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         var vol by remember { mutableFloatStateOf(if (maxVol > 0) audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol else 0f) }
-        ModalBottomSheet(onDismissRequest = { showMore = false }, sheetState = rememberModalBottomSheetState()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        ModalBottomSheet(onDismissRequest = { showMore = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            val sheetLowH = LocalWindowAdaptive.current.lowHeight
+            Column(Modifier.fillMaxWidth().heightIn(max = if (sheetLowH) 300.dp else 520.dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.VolumeUp, null)
                     Spacer(Modifier.width(12.dp))
@@ -614,7 +976,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(if (sheetLowH) 8.dp else 16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     MoreAction(Icons.Filled.PlaylistAdd, stringResource(R.string.add_to_playlist)) { showMore = false; showSave = true }
                     if (!playingNoDownload) {
@@ -659,7 +1021,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                     MoreAction(Icons.Filled.Timer, stringResource(R.string.tempo_pitch)) { showMore = false; showTempo = true }
                     MoreAction(Icons.Filled.Info, stringResource(R.string.info)) { showMore = false; showInfo = true }
                 }
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(if (sheetLowH) 12.dp else 28.dp))
             }
         }
     }

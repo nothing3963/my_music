@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -209,6 +210,15 @@ fun SongsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<Son
         dateOf = { it.createDate },
         nameOf = { it.name },
     )
+    // Landscape two-column rows show a subtitle line (artist: in-library song
+    // count; album: artist · year · song count). Artist counts come from the
+    // already-loaded song table via the song_artist_map DAO snapshot, so no
+    // new queries run per row.
+    val artistSongCounts by produceState<Map<String, Int>>(emptyMap(), allSongs) {
+        value = try {
+            vm.db.mapDao().allSongArtistMaps().groupingBy { it.artistId }.eachCount()
+        } catch (e: Exception) { emptyMap() }
+    }
     val visibleAlbums = sortLibraryRows(
         if (query.isBlank()) albums else albums.filter { (it.title ?: "").contains(query, ignoreCase = true) },
         sortField, dateAscending, nameAscending, nameCollator,
@@ -220,12 +230,21 @@ fun SongsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<Son
         SongsTab.DOWNLOADS -> stringResource(R.string.downloaded_songs)
         else -> stringResource(R.string.library_songs)
     }
-    Column(Modifier.fillMaxSize()) {
+    // Landscape (wide windows only): the pill tabs + count/toolbar rows
+    // scroll away with the list instead of staying pinned — on a short
+    // landscape screen a pinned header stack eats most of the height.
+    // Portrait keeps the original pinned layout untouched.
+    val scrollableHeader = LocalWindowAdaptive.current.isLandscape
+    @Composable
+    fun songsTabBar() {
         PillTabBar(
             tabs = orderedTabs.map { it.name to songsTabLabel(it) },
             selectedKey = tab.name,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
         ) { key -> selectedTab = orderedTabs.first { it.name == key } }
+    }
+    @Composable
+    fun songsToolbar() {
         if (tab != SongsTab.PLAYLISTS) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val countText = when (tab) {
@@ -276,57 +295,110 @@ fun SongsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<Son
             FilterTextField(value = filter, onValueChange = { filter = it })
         }
         }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (!scrollableHeader) {
+            songsTabBar()
+            songsToolbar()
+        }
         when (tab) {
             SongsTab.ARTISTS -> {
-                if (visibleArtists.isEmpty()) EmptySongsState(
-                    if (query.isNotBlank()) stringResource(R.string.no_results) else stringResource(R.string.artists_empty),
-                    bigIcon = Icons.Filled.MusicNote
-                )
-                else LazyColumn(Modifier.fillMaxSize()) {
-                    items(visibleArtists, key = { it.id }) { a ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { onOpen(Route.LibraryArtist(a.name)) }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                                Text(a.name.firstOrNull()?.toString() ?: "?", fontWeight = FontWeight.Bold)
-                                if (!a.thumbnailUrl.isNullOrBlank()) AsyncImage(model = a.thumbnailUrl, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (visibleArtists.isEmpty()) {
+                    // Empty list has nothing to scroll: keep the header pinned
+                    // so tabs stay reachable in landscape.
+                    if (scrollableHeader) { songsTabBar(); songsToolbar() }
+                    EmptySongsState(
+                        if (query.isNotBlank()) stringResource(R.string.no_results) else stringResource(R.string.artists_empty),
+                        bigIcon = Icons.Filled.MusicNote
+                    )
+                }
+                else AdaptiveItemsColumn(visibleArtists, LocalWindowAdaptive.current.songListColumns, Modifier.fillMaxSize(), key = { it.id }, header = if (scrollableHeader) ({ songsTabBar(); songsToolbar() }) else null) { a ->
+                        // Landscape two-column cells are half-width: keep the
+                        // cover on the left but shrink it (48->40->32dp) so the
+                        // name/subtitle column keeps the remaining width.
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val coverDp = when {
+                                maxWidth < 300.dp -> 32.dp
+                                maxWidth < 360.dp -> 40.dp
+                                else -> 48.dp
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onOpen(Route.LibraryArtist(a.name)) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(coverDp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                                    Text(a.name.firstOrNull()?.toString() ?: "?", fontWeight = FontWeight.Bold)
+                                    if (!a.thumbnailUrl.isNullOrBlank()) AsyncImage(model = a.thumbnailUrl, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val count = artistSongCounts[a.id]
+                                    if (count != null && count > 0) {
+                                        Text(
+                                            stringResource(R.string.song_count_unit, count),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
                 }
             }
             SongsTab.ALBUMS -> {
-                if (visibleAlbums.isEmpty()) EmptySongsState(
-                    if (query.isNotBlank()) stringResource(R.string.no_results) else stringResource(R.string.albums_empty),
-                    bigIcon = Icons.Filled.MusicNote
-                )
-                else LazyColumn(Modifier.fillMaxSize()) {
-                    items(visibleAlbums, key = { it.id }) { a ->
+                if (visibleAlbums.isEmpty()) {
+                    if (scrollableHeader) { songsTabBar(); songsToolbar() }
+                    EmptySongsState(
+                        if (query.isNotBlank()) stringResource(R.string.no_results) else stringResource(R.string.albums_empty),
+                        bigIcon = Icons.Filled.MusicNote
+                    )
+                }
+                else AdaptiveItemsColumn(visibleAlbums, LocalWindowAdaptive.current.songListColumns, Modifier.fillMaxSize(), key = { it.id }, header = if (scrollableHeader) ({ songsTabBar(); songsToolbar() }) else null) { a ->
                         // Albums saved before the thumbnail was persisted have no
                         // cover of their own; fall back to a song's cover.
                         val cover = a.thumbnailUrl?.takeIf { it.isNotBlank() }
                             ?: allSongs.firstOrNull { it.albumId == a.id }?.thumbnailUrl
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                onOpen(Route.LibraryAlbum(a.id, a.title))
-                            }.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                                if (!cover.isNullOrBlank()) AsyncImage(model = cover, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                else Icon(Icons.Filled.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val coverDp = when {
+                                maxWidth < 300.dp -> 32.dp
+                                maxWidth < 360.dp -> 40.dp
+                                else -> 48.dp
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Text(a.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    onOpen(Route.LibraryAlbum(a.id, a.title))
+                                }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(coverDp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                                    if (!cover.isNullOrBlank()) AsyncImage(model = cover, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    else Icon(Icons.Filled.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(a.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val subtitle = listOfNotNull(
+                                        a.artist?.takeIf { it.isNotBlank() },
+                                        a.year?.takeIf { it > 0 }?.toString(),
+                                        if (a.songCount > 0) stringResource(R.string.song_count_unit, a.songCount) else null
+                                    ).joinToString(" · ")
+                                    if (subtitle.isNotBlank()) {
+                                        Text(
+                                            subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
                 }
             }
-            SongsTab.PLAYLISTS -> PlaylistsScreen(vm, onOpen, embedded = true)
+            SongsTab.PLAYLISTS -> PlaylistsScreen(vm, onOpen, embedded = true, scrollableHeader = scrollableHeader, headerContent = { songsTabBar() })
             else -> {
                 if (currentItems.isEmpty()) {
                     val msg = if (query.isNotBlank()) stringResource(R.string.no_results)
@@ -335,9 +407,10 @@ fun SongsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<Son
                         SongsTab.DOWNLOADS -> stringResource(R.string.downloaded_empty)
                         else -> stringResource(R.string.library_empty)
                     }
+                    if (scrollableHeader) { songsTabBar(); songsToolbar() }
                     EmptySongsState(msg, bigIcon = Icons.Filled.MusicNote)
                 } else {
-                    SongDbList(currentItems, vm, controller, onPlayList, onOpen, songSelectionMemory = songSelectionMemory, filterQuery = query)
+                    SongDbList(currentItems, vm, controller, onPlayList, onOpen, songSelectionMemory = songSelectionMemory, filterQuery = query, headerContent = if (scrollableHeader) ({ songsTabBar(); songsToolbar() }) else null)
                 }
             }
         }
@@ -345,7 +418,7 @@ fun SongsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<Son
 }
 
 @Composable
-fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean = false) {
+fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean = false, scrollableHeader: Boolean = false, headerContent: (@Composable () -> Unit)? = null) {
     val ctx = LocalContext.current
     val syncDoneFmt = stringResource(R.string.sync_playlist_done_fmt)
     val syncUpToDate = stringResource(R.string.sync_playlist_up_to_date)
@@ -377,56 +450,72 @@ fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean
         dateOf = { it.createDate },
         nameOf = { it.name },
     )
+    // Landscape embedded mode (host SongsScreen already scrolls its tab
+    // bar away): this screen's search/count toolbar follows the list too.
+    // Standalone and portrait keep the pinned toolbar.
+    val landscapeScrollable = scrollableHeader && embedded
+    @Composable
+    fun playlistsToolbar() {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.playlists_count_fmt, sorted.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            LibrarySortButtons(
+                field = sortField,
+                dateAscending = dateAscending,
+                nameAscending = nameAscending,
+                onDateClick = {
+                    if (sortField == LibrarySortField.DATE) dateAscending = !dateAscending else sortField = LibrarySortField.DATE
+                },
+                onNameClick = {
+                    if (sortField == LibrarySortField.NAME) nameAscending = !nameAscending else sortField = LibrarySortField.NAME
+                },
+            )
+            if (sourcesMasterOn) {
+                IconButton(onClick = { onOpen(Route.ImportPlaylist) }) {
+                    Icon(Icons.Filled.CloudDownload, stringResource(R.string.import_label))
+                }
+            }
+            FilterToggleButton(
+                active = filtering,
+                onClick = {
+                    filtering = !filtering
+                    if (!filtering) filter = ""
+                }
+            )
+            // 新建歌单 / 切换视图收进「更多」菜单，顶栏只保留常用图标。
+            Box {
+                IconButton(onClick = { showMore = true }) {
+                    Icon(Icons.Filled.MoreHoriz, stringResource(R.string.more))
+                }
+                DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.new_playlist)) },
+                        onClick = { showMore = false; showCreate = true }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.toggle_view)) },
+                        onClick = { showMore = false; grid = !grid }
+                    )
+                }
+            }
+        }
+        if (filtering) {
+            FilterTextField(value = filter, onValueChange = { filter = it })
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            if (!embedded) SearchBarPill { onOpen(Route.SearchPage) }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.playlists_count_fmt, sorted.size), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
-                LibrarySortButtons(
-                    field = sortField,
-                    dateAscending = dateAscending,
-                    nameAscending = nameAscending,
-                    onDateClick = {
-                        if (sortField == LibrarySortField.DATE) dateAscending = !dateAscending else sortField = LibrarySortField.DATE
-                    },
-                    onNameClick = {
-                        if (sortField == LibrarySortField.NAME) nameAscending = !nameAscending else sortField = LibrarySortField.NAME
-                    },
-                )
-                if (sourcesMasterOn) {
-                    IconButton(onClick = { onOpen(Route.ImportPlaylist) }) {
-                        Icon(Icons.Filled.CloudDownload, stringResource(R.string.import_label))
-                    }
-                }
-                FilterToggleButton(
-                    active = filtering,
-                    onClick = {
-                        filtering = !filtering
-                        if (!filtering) filter = ""
-                    }
-                )
-                // 新建歌单 / 切换视图收进「更多」菜单，顶栏只保留常用图标。
-                Box {
-                    IconButton(onClick = { showMore = true }) {
-                        Icon(Icons.Filled.MoreHoriz, stringResource(R.string.more))
-                    }
-                    DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.new_playlist)) },
-                            onClick = { showMore = false; showCreate = true }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.toggle_view)) },
-                            onClick = { showMore = false; grid = !grid }
-                        )
-                    }
-                }
-            }
-            if (filtering) {
-                FilterTextField(value = filter, onValueChange = { filter = it })
+            if (!landscapeScrollable) {
+                if (!embedded) SearchBarPill(onClick = { onOpen(Route.SearchPage) })
+                playlistsToolbar()
             }
             if (sorted.isEmpty()) {
+                // Nothing to scroll in landscape: keep header pinned so
+                // the host tabs / toolbar stay reachable.
+                if (landscapeScrollable) {
+                    headerContent?.invoke()
+                    playlistsToolbar()
+                }
                 if (query.isNotBlank()) EmptySongsState(stringResource(R.string.no_results), bigIcon = Icons.Filled.QueueMusic)
                 else Column(Modifier.fillMaxWidth().padding(top = 72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Filled.QueueMusic, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.onSurface)
@@ -434,8 +523,17 @@ fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean
                     Text(stringResource(R.string.playlists_empty), style = MaterialTheme.typography.bodyLarge)
                 }
             } else if (grid) {
+                val cols = LocalWindowAdaptive.current.playlistGridColumns
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
-                    items(sorted.chunked(2)) { chunk ->
+                    if (landscapeScrollable) {
+                        item(key = "__playlists_header__") {
+                            Column {
+                                headerContent?.invoke()
+                                playlistsToolbar()
+                            }
+                        }
+                    }
+                    items(sorted.chunked(cols)) { chunk ->
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             chunk.forEach { p ->
                             Column(Modifier.weight(1f).clickable { onOpen(Route.DbPlaylistRoute(p.id, p.name)) }) {
@@ -447,35 +545,44 @@ fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean
                                 }
                             }
                             }
-                            if (chunk.size == 1) Spacer(Modifier.weight(1f))
+                            repeat(cols - chunk.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             } else {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
-                    items(sorted, key = { it.id }) { p: DbPlaylist ->
+                AdaptiveItemsColumn(sorted, LocalWindowAdaptive.current.songListColumns, Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp), key = { it.id }, header = if (landscapeScrollable) ({ headerContent?.invoke(); playlistsToolbar() }) else null) { p: DbPlaylist ->
                         var menu by remember(p.id) { mutableStateOf(false) }
-                        Row(
-                            Modifier.fillMaxWidth().clickable { onOpen(Route.DbPlaylistRoute(p.id, p.name)) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlaylistCover(vm, p.id, p.thumbnailUrl, Modifier.size(52.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                val originLabel = sourceLabelOf(p.originSource)
-                                if (originLabel != null) {
-                                    Text(
-                                        stringResource(R.string.playlist_origin_fmt, originLabel) + (p.author?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                    )
-                                } else if (!p.author.isNullOrBlank()) {
-                                    Text(p.author ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                        // Half-width landscape cells: shrink the cover
+                        // (52->44->36dp) so the name/subtitle column keeps
+                        // most of the width; the MoreVert menu stays on the
+                        // right end of the text column.
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val coverDp = when {
+                                maxWidth < 300.dp -> 36.dp
+                                maxWidth < 360.dp -> 44.dp
+                                else -> 52.dp
                             }
-                            Box {
-                                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.menu)) }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onOpen(Route.DbPlaylistRoute(p.id, p.name)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PlaylistCover(vm, p.id, p.thumbnailUrl, Modifier.size(coverDp))
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                    val originLabel = sourceLabelOf(p.originSource)
+                                    if (originLabel != null) {
+                                        Text(
+                                            stringResource(R.string.playlist_origin_fmt, originLabel) + (p.author?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else if (!p.author.isNullOrBlank()) {
+                                        Text(p.author ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                Box {
+                                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.menu)) }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.open)) }, onClick = { menu = false; onOpen(Route.DbPlaylistRoute(p.id, p.name)) })
                                     // Hidden while the playlist's origin source is disabled
                                     // (its plugin is unloaded); PlaylistService also guards the sync.
@@ -503,13 +610,13 @@ fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean
                                         menu = false
                                         scope.launch(Dispatchers.IO) { vm.db.playlistDao().delete(p) }
                                     })
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
     }
 
     if (showCreate) {
@@ -546,7 +653,7 @@ fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean
 }
 
 @Composable
-fun SongDbList(items: List<SongItem>, vm: AppViewModel, controller: MediaController?, onPlay: (List<SongItem>, Int) -> Unit, onOpen: (Route) -> Unit, songSelectionMemory: MutableMap<String, Boolean>? = null, filterQuery: String = "") {
+fun SongDbList(items: List<SongItem>, vm: AppViewModel, controller: MediaController?, onPlay: (List<SongItem>, Int) -> Unit, onOpen: (Route) -> Unit, songSelectionMemory: MutableMap<String, Boolean>? = null, filterQuery: String = "", headerContent: (@Composable () -> Unit)? = null) {
     // The selected row is remembered by song identity in process memory so a
     // detail round-trip (or tab switch) restores the exact previous highlight.
     var selectedKey by remember {
@@ -568,8 +675,7 @@ fun SongDbList(items: List<SongItem>, vm: AppViewModel, controller: MediaControl
     Box(Modifier.fillMaxSize()) {
         if (visibleItems.isEmpty() && filterQuery.isNotBlank()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_results)) }
-        } else LazyColumn(Modifier.fillMaxSize()) {
-            itemsIndexed(visibleItems) { i, item ->
+        } else AdaptiveItemsColumn(visibleItems, LocalWindowAdaptive.current.songListColumns, Modifier.fillMaxSize(), key = { it.mediaId() }, header = headerContent) { item ->
                 OrigSongRow(
                     item, vm, controller, SongRowVariant.Menu, SUB_SEARCH,
                     onClick = {
@@ -581,7 +687,6 @@ fun SongDbList(items: List<SongItem>, vm: AppViewModel, controller: MediaControl
                     showPlayMenuItem = true,
                     libraryContext = true
                 )
-            }
         }
         val infoTarget = infoSongItem
         if (infoTarget != null) {
@@ -699,8 +804,7 @@ fun LocalSongsScreen(vm: AppViewModel, controller: MediaController?, onPlayList:
             } else if (filtered.isEmpty() && loaded) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("无匹配歌曲") }
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(filtered) { i, item ->
+                AdaptiveItemsColumn(filtered, LocalWindowAdaptive.current.songListColumns, Modifier.fillMaxSize(), key = { it.mediaId() }) { item ->
                         OrigSongRow(
                             item, vm, controller, SongRowVariant.Play, SUB_ARTIST_ALBUM,
                             onClick = {
@@ -711,7 +815,6 @@ fun LocalSongsScreen(vm: AppViewModel, controller: MediaController?, onPlayList:
                             selected = selectedKey == item.mediaId(),
                             onShowInfo = { infoSong = item }, onDeleteLocal = { deleteSong = item }
                         )
-                    }
                 }
             }
         }

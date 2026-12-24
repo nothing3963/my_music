@@ -8,12 +8,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,11 +31,13 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.session.MediaController
 import coil3.compose.AsyncImage
 import com.github.nothing3963.music.constants.Settings
+import com.github.nothing3963.music.models.KuwoTagGroup
 import com.github.nothing3963.music.models.PlaylistInfo
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
@@ -71,12 +79,14 @@ import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.vm.recommendedPlaylists
 import com.github.nothing3963.music.vm.sourceCapabilities
+import com.github.nothing3963.music.vm.tagGroups
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import android.content.Context
+import androidx.compose.runtime.MutableState
 import com.github.nothing3963.music.R
 import com.github.nothing3963.music.models.AlbumRef
 import java.io.File
@@ -88,7 +98,8 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
     var reload by remember { mutableIntStateOf(0) }
     val ctx = LocalContext.current
     val gridSize by Prefs.flow(ctx, Settings.GridCellSize, "MEDIUM").collectAsState(initial = "MEDIUM")
-    val gridColumns = gridColumnsFor(gridSize)
+    val adaptive = LocalWindowAdaptive.current
+    val gridColumns = adaptive.gridColumns(gridColumnsFor(gridSize))
     val autoLoadMore by Prefs.flow(ctx, Settings.AutoLoadMore, true).collectAsState(initial = true)
     val scope = rememberCoroutineScope()
     // 推荐歌单音源: "..." 菜单切换（能力 RECOMMENDED + 设置开关双门）；无可选源时隐藏菜单。
@@ -194,98 +205,400 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
         1.takeIf { rankingSources.isNotEmpty() }?.let { 1 to stringResource(R.string.home_rankings_tab) },
         2.takeIf { categorySources.isNotEmpty() }?.let { 2 to stringResource(R.string.home_categories_tab) }
     )
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item { SearchBarPill { onOpen(Route.SearchPage) } }
-        item {
+    // Landscape short windows: optionally pin the home controls (search,
+    // sub-tabs, source pickers, order toggle, category chips) into a fixed
+    // left sidebar so the grid gets the scarce height. TOP keeps the
+    // classic stacked layout.
+    val homeSidebarMode by Prefs.flow(ctx, Settings.HomeLandscapeSidebar, "TOP").collectAsState(initial = "TOP")
+    // Wide landscape (tablet rotation or landscape phone): gate on width,
+    // not just short height — a ~800dp-tall tablet in landscape could never
+    // satisfy lowHeight, so LEFT mode was dead there. The sidebar helps
+    // whenever controls would otherwise eat the scarce vertical stack.
+    val useHomeSidebar = adaptive.wide && adaptive.isLandscape && homeSidebarMode == "LEFT"
+    // LEFT sidebar mode keeps the base wide-window column count (no extra
+    // column); only the TOP phone-landscape layout below gets +1.
+    val effGridColumns = gridColumns
+    // Phone landscape with the controls on top (TOP mode, wide but not
+    // expanded): one extra column in the shared recommended / rankings /
+    // categories grids (e.g. SMALL cells go 5 -> 6). Portrait, expanded
+    // (tablet) widths and LEFT sidebar mode keep their existing counts.
+    val topGridColumns = if (!useHomeSidebar && adaptive.isLandscape && adaptive.wide && !adaptive.expanded) gridColumns + 1 else gridColumns
+    // Category selection + groups hoisted for the sidebar (shared with
+    // CategoryContent through CategoryHoistedState; pageMemory is the
+    // cross-tab memory, these states just mirror it while the sidebar shows).
+    val catSelGroup = remember { mutableIntStateOf(-1) }
+    val catSelTagId = remember { mutableStateOf<String?>(null) }
+    val catSelTagName = remember { mutableStateOf("") }
+    val catGroupsState = remember { mutableStateOf<List<KuwoTagGroup>?>(null) }
+    val catHoisted = remember(categorySource) {
+        CategoryHoistedState(
+            selGroup = catSelGroup,
+            selTagId = catSelTagId,
+            selTagName = catSelTagName,
+            groupsState = catGroupsState,
+        )
+    }
+    LaunchedEffect(categorySource, useHomeSidebar) {
+        if (useHomeSidebar && categorySource != null) {
+            val saved = pageMemory?.categoryBySource?.get(categorySource)
+            catSelGroup.intValue = saved?.group ?: -1
+            catSelTagId.value = saved?.tagId
+            catSelTagName.value = saved?.tagName ?: ""
+            catGroupsState.value = try { vm.tagGroups(categorySource) } catch (e: Exception) { emptyList() }
+        }
+    }
+    val catEffGroup = run {
+        val gs = catGroupsState.value
+        if (catSelGroup.intValue < 0) (gs?.indexOfFirst { it.name == "主题" }?.takeIf { it >= 0 } ?: 0) else catSelGroup.intValue
+    }
+    LaunchedEffect(catGroupsState.value, catEffGroup, categorySource) {
+        val g = catGroupsState.value?.getOrNull(catEffGroup)
+        if (catSelTagId.value == null && g != null) {
+            g.tags.firstOrNull()?.let { catSelTagId.value = it.id; catSelTagName.value = it.title }
+        }
+        if (categorySource != null) {
+            pageMemory?.categoryBySource?.set(categorySource, CategorySelection(catSelGroup.intValue, catSelTagId.value, catSelTagName.value))
+        }
+    }
+    if (useHomeSidebar) {
+        // Landscape (short window): controls move into a fixed left
+        // sidebar so the scarce height goes to the playlist grid.
+        Row(Modifier.fillMaxSize()) {
+            HomeSidebarControls(
+                effectiveHomePage = effectiveHomePage,
+                homeTabs = homeTabs,
+                onSelectTab = { homePage = it },
+                onSearch = { onOpen(Route.SearchPage) },
+                recSource = recSource,
+                recSources = recSources,
+                onRecSource = { v ->
+                    recSourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                    scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RecommendedSource, v) }
+                },
+                rankingSource = rankingSource,
+                rankingSources = rankingSources,
+                onRankingSource = { v ->
+                    rankingSourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                    scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RankingSource, v) }
+                },
+                categorySource = categorySource,
+                categorySources = categorySources,
+                onCategorySource = { v ->
+                    categorySourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                    scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.CategorySource, v) }
+                },
+                order = order,
+                onOrderChange = { order = it },
+                catGroups = catGroupsState.value,
+                catEffGroup = catEffGroup,
+                catSelTagId = catSelTagId.value,
+                onCatGroup = { idx, g ->
+                    catSelGroup.intValue = idx
+                    g.tags.firstOrNull()?.let { catSelTagId.value = it.id; catSelTagName.value = it.title }
+                },
+                onCatTag = { id, name -> catSelTagId.value = id; catSelTagName.value = name },
+            )
+            VerticalDivider(Modifier.fillMaxHeight())
+            Box(Modifier.weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                    homeTabItems(
+                        vm = vm,
+                        effectiveHomePage = effectiveHomePage,
+                        rankingSource = rankingSource,
+                        categorySource = categorySource,
+                        gridColumns = effGridColumns,
+                        onOpen = onOpen,
+                        pageMemory = pageMemory,
+                        controlsInSidebar = true,
+                        catHoisted = catHoisted,
+                        order = order,
+                        onOrderChange = { order = it },
+                        recItems = recItems,
+                        recLoading = recLoading,
+                        recHasMore = recHasMore,
+                        autoLoadMore = autoLoadMore,
+                        showOrderToggle = true,
+                        onRetry = { reload++ },
+                        onLoadMore = { loadMoreRec() },
+                    )
+                }
+            }
+        }
+    } else {
+        CenteredMaxWidth(adaptive.contentMaxWidth) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                // Landscape TOP mode: the search pill shares the capsule-tab
+                // row (first, half the width) instead of taking its own row,
+                // reclaiming vertical space on short screens. Portrait
+                // keeps the full-width search row on top.
+                if (!adaptive.isLandscape) {
+                    item { SearchBarPill(onClick = { onOpen(Route.SearchPage) }) }
+                }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (adaptive.isLandscape) 2.dp else 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (adaptive.isLandscape) 4.dp else 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (adaptive.isLandscape) {
+                            SearchBarPill(
+                                onClick = { onOpen(Route.SearchPage) },
+                                modifier = Modifier.weight(1f),
+                                horizontalPadding = 0.dp
+                            )
+                        }
+                        PillTabBar(
+                            tabs = homeTabs.map { (page, label) -> page.toString() to label },
+                            selectedKey = effectiveHomePage.toString(),
+                            tabIcons = mapOf(
+                                "0" to Icons.Filled.AutoAwesome,
+                                "1" to Icons.Filled.Leaderboard,
+                                "2" to Icons.Filled.Category
+                            ),
+                            modifier = Modifier.weight(1f),
+                            compact = adaptive.isLandscape
+                        ) { key -> homePage = key.toInt() }
+                        when (effectiveHomePage) {
+                            0 -> if (recSource != null && recSources.size > 1) {
+                                SourcePicker(
+                                    source = recSource.name,
+                                    labels = recSources.map { it.storedId to sourceLabel(it) },
+                                    showSourceName = false,
+                                    compact = true
+                                ) { v ->
+                                    recSourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                                    scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RecommendedSource, v) }
+                                }
+                            }
+                            1 -> if (rankingSource != null && rankingSources.size > 1) {
+                                SourcePicker(
+                                    source = rankingSource.name,
+                                    labels = rankingSources.map { it.storedId to sourceLabel(it) },
+                                    showSourceName = false,
+                                    compact = true
+                                ) { v ->
+                                    rankingSourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                                    scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RankingSource, v) }
+                                }
+                            }
+                            2 -> if (categorySource != null && categorySources.size > 1) {
+                                SourcePicker(
+                                    source = categorySource.name,
+                                    labels = categorySources.map { it.storedId to sourceLabel(it) },
+                                    showSourceName = false,
+                                    compact = true
+                                ) { v ->
+                                    categorySourceState = runCatching { Source.valueOf(v) }.getOrNull()
+                                    scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.CategorySource, v) }
+                                }
+                            }
+                        }
+                    }
+                }
+                homeTabItems(
+                    vm = vm,
+                    effectiveHomePage = effectiveHomePage,
+                    rankingSource = rankingSource,
+                    categorySource = categorySource,
+                    gridColumns = topGridColumns,
+                    onOpen = onOpen,
+                    pageMemory = pageMemory,
+                    controlsInSidebar = false,
+                    catHoisted = null,
+                    order = order,
+                    onOrderChange = { order = it },
+                    recItems = recItems,
+                    recLoading = recLoading,
+                    recHasMore = recHasMore,
+                    autoLoadMore = autoLoadMore,
+                    showOrderToggle = true,
+                    onRetry = { reload++ },
+                    onLoadMore = { loadMoreRec() },
+                )
+            }
+        }
+    }
+}
+
+/** Landscape home sidebar: search pill and sub-tabs in the scrollable upper
+ * column; the per-tab source picker is pinned at the bottom (see
+ * Settings.HomeLandscapeSidebar = LEFT). The recommended order toggle lives
+ * in the right pane's "推荐歌单" header row (showOrderToggle), not here. */
+@Composable
+private fun HomeSidebarControls(
+    effectiveHomePage: Int,
+    homeTabs: List<Pair<Int, String>>,
+    onSelectTab: (Int) -> Unit,
+    onSearch: () -> Unit,
+    recSource: Source?,
+    recSources: List<Source>,
+    onRecSource: (String) -> Unit,
+    rankingSource: Source?,
+    rankingSources: List<Source>,
+    onRankingSource: (String) -> Unit,
+    categorySource: Source?,
+    categorySources: List<Source>,
+    onCategorySource: (String) -> Unit,
+    order: String,
+    onOrderChange: (String) -> Unit,
+    catGroups: List<KuwoTagGroup>?,
+    catEffGroup: Int,
+    catSelTagId: String?,
+    onCatGroup: (Int, KuwoTagGroup) -> Unit,
+    onCatTag: (String, String) -> Unit,
+) {
+    Column(Modifier.width(280.dp).fillMaxHeight()) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+        SearchBarPill(onClick = onSearch, modifier = Modifier.fillMaxWidth(), horizontalPadding = 0.dp)
+        homeTabs.forEach { (page, label) ->
+            val sel = page == effectiveHomePage
+            val icon = when (page) {
+                0 -> Icons.Filled.AutoAwesome
+                1 -> Icons.Filled.Leaderboard
+                else -> Icons.Filled.Category
+            }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().heightIn(min = CapsuleControlHeight).clip(RoundedCornerShape(12.dp))
+                    .background(if (sel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .clickable { onSelectTab(page) }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                PillTabBar(
-                    tabs = homeTabs.map { (page, label) -> page.toString() to label },
-                    selectedKey = effectiveHomePage.toString(),
-                    tabIcons = mapOf(
-                        "0" to Icons.Filled.AutoAwesome,
-                        "1" to Icons.Filled.Leaderboard,
-                        "2" to Icons.Filled.Category
-                    ),
-                    modifier = Modifier.weight(1f)
-                ) { key -> homePage = key.toInt() }
-                when (effectiveHomePage) {
-                    0 -> if (recSource != null && recSources.size > 1) {
-                        SourcePicker(
-                            source = recSource.name,
-                            labels = recSources.map { it.storedId to sourceLabel(it) },
-                            showSourceName = false
-                        ) { v ->
-                            recSourceState = runCatching { Source.valueOf(v) }.getOrNull()
-                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RecommendedSource, v) }
-                        }
-                    }
-                    1 -> if (rankingSource != null && rankingSources.size > 1) {
-                        SourcePicker(
-                            source = rankingSource.name,
-                            labels = rankingSources.map { it.storedId to sourceLabel(it) },
-                            showSourceName = false
-                        ) { v ->
-                            rankingSourceState = runCatching { Source.valueOf(v) }.getOrNull()
-                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.RankingSource, v) }
-                        }
-                    }
-                    2 -> if (categorySource != null && categorySources.size > 1) {
-                        SourcePicker(
-                            source = categorySource.name,
-                            labels = categorySources.map { it.storedId to sourceLabel(it) },
-                            showSourceName = false
-                        ) { v ->
-                            categorySourceState = runCatching { Source.valueOf(v) }.getOrNull()
-                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.CategorySource, v) }
-                        }
+                Icon(
+                    icon, null,
+                    tint = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        if (effectiveHomePage == 2) {
+            CategoryControls(
+                groups = catGroups,
+                effGroup = catEffGroup,
+                selTagId = catSelTagId,
+                onGroup = onCatGroup,
+                onTag = onCatTag,
+            )
+        }
+        }
+        // Source picker pinned at the bottom of the sidebar (landscape):
+        // always visible without scrolling, like the search-page 换源栏.
+        HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val pinnedSource = when (effectiveHomePage) {
+                0 -> recSource to recSources
+                1 -> rankingSource to rankingSources
+                else -> categorySource to categorySources
+            }
+            val pinned = pinnedSource.first
+            val pinnedLabels = pinnedSource.second
+            if (pinned != null && pinnedLabels.size > 1) {
+                Text(sourceLabel(pinned), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SourcePicker(
+                    source = pinned.name,
+                    labels = pinnedLabels.map { it.storedId to sourceLabel(it) },
+                    showSourceName = false,
+                    compact = true,
+                ) { v ->
+                    when (effectiveHomePage) {
+                        0 -> onRecSource(v)
+                        1 -> onRankingSource(v)
+                        else -> onCategorySource(v)
                     }
                 }
             }
         }
-        when (effectiveHomePage) {
-            1 -> {
-                val src = rankingSource
-                if (src != null) item { RankingContent(vm, src, true, gridColumns, onOpen) }
-                else item {
-                    Text(
-                        stringResource(R.string.categories_all_off_hint),
-                        Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+    }
+}
+
+/** Home sub-tab bodies (rankings / categories / recommended grid), shared
+ * by the top-controls layout and the landscape sidebar layout. */
+private fun LazyListScope.homeTabItems(
+    vm: AppViewModel,
+    effectiveHomePage: Int,
+    rankingSource: Source?,
+    categorySource: Source?,
+    gridColumns: Int,
+    onOpen: (Route) -> Unit,
+    pageMemory: PageSelectionMemory?,
+    controlsInSidebar: Boolean,
+    catHoisted: CategoryHoistedState?,
+    order: String,
+    onOrderChange: (String) -> Unit,
+    recItems: List<PlaylistInfo>?,
+    recLoading: Boolean,
+    recHasMore: Boolean,
+    autoLoadMore: Boolean,
+    showOrderToggle: Boolean,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    when (effectiveHomePage) {
+        1 -> {
+            val src = rankingSource
+            if (src != null) item { RankingContent(vm, src, true, gridColumns, onOpen) }
+            else item {
+                Text(
+                    stringResource(R.string.categories_all_off_hint),
+                    Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            2 -> {
-                val src = categorySource
-                if (src != null) item { CategoryContent(vm, src, true, gridColumns, onOpen, pageMemory) }
-                else item {
-                    Text(
-                        stringResource(R.string.categories_all_off_hint),
-                        Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        }
+        2 -> {
+            val src = categorySource
+            if (src != null) item {
+                CategoryContent(vm, src, true, gridColumns, onOpen, pageMemory, controlsInSidebar = controlsInSidebar, hoistedState = catHoisted)
             }
-            else -> {
-                item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.recommended_playlists), style = MaterialTheme.typography.titleLarge)
-                        }
+            else item {
+                Text(
+                    stringResource(R.string.categories_all_off_hint),
+                    Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        else -> {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.recommended_playlists), style = MaterialTheme.typography.titleLarge)
+                    }
+                    if (showOrderToggle) {
+                        // Match the generic capsule controls (PillTabBar /
+                        // search pill): outer bar is CapsuleControlHeight,
+                        // inner selected segment is 4dp shorter with a
+                        // 2dp inset, so the toggle lines up with them.
                         Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Row(Modifier.padding(3.dp)) {
+                            Row(
+                                Modifier.heightIn(min = CapsuleControlHeight).padding(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 listOf("new" to stringResource(R.string.newest), "hot" to stringResource(R.string.hottest)).forEach { (ord, label) ->
                                     val sel = order == ord
                                     Box(
-                                        Modifier.clip(RoundedCornerShape(50))
+                                        Modifier.heightIn(min = CapsuleControlHeight - 4.dp)
+                                            .clip(RoundedCornerShape(50))
                                             .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                            .clickable { order = ord }
-                                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                                            .clickable { onOrderChange(ord) }
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(label, color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                                     }
@@ -294,44 +607,44 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlay: (SongItem) -> 
                         }
                     }
                 }
-                val recs = recItems
-                if (recs == null) {
-                    item { Text("加载中…", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall) }
-                } else if (recs.isEmpty()) {
+            }
+            val recs = recItems
+            if (recs == null) {
+                item { Text("加载中…", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall) }
+            } else if (recs.isEmpty()) {
+                item {
+                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("推荐歌单加载失败", Modifier.weight(1f))
+                        TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                    }
+                }
+            } else {
+                val chunks = recs.chunked(gridColumns)
+                itemsIndexed(chunks) { ci, chunk ->
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        chunk.forEach { p ->
+                            PlaylistGridCard(p, Modifier.weight(1f)) {
+                                onOpen(
+                                    Route.SourcePlaylist(p.source, p.id, p.title)
+                                )
+                            }
+                        }
+                        repeat(gridColumns - chunk.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    if (ci == chunks.lastIndex) {
+                        LaunchedEffect(recs.size, autoLoadMore) { if (autoLoadMore && recHasMore && !recLoading) onLoadMore() }
+                    }
+                }
+                if (!autoLoadMore && recHasMore && !recLoading) {
                     item {
-                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("推荐歌单加载失败", Modifier.weight(1f))
-                            TextButton(onClick = { reload++ }) { Text(stringResource(R.string.retry)) }
+                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                            TextButton(onClick = onLoadMore) { Text(stringResource(R.string.load_more)) }
                         }
                     }
-                } else {
-                    val chunks = recs.chunked(gridColumns)
-                    itemsIndexed(chunks) { ci, chunk ->
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            chunk.forEach { p ->
-                                PlaylistGridCard(p, Modifier.weight(1f)) {
-                                    onOpen(
-                                        Route.SourcePlaylist(p.source, p.id, p.title)
-                                    )
-                                }
-                            }
-                            repeat(gridColumns - chunk.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                        if (ci == chunks.lastIndex) {
-                            LaunchedEffect(recs.size, autoLoadMore) { if (autoLoadMore && recHasMore && !recLoading) loadMoreRec() }
-                        }
-                    }
-                    if (!autoLoadMore && recHasMore && !recLoading) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                                TextButton(onClick = { loadMoreRec() }) { Text(stringResource(R.string.load_more)) }
-                            }
-                        }
-                    }
-                    if (recLoading) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        }
+                }
+                if (recLoading) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     }
                 }
             }
@@ -402,17 +715,25 @@ internal fun sourceLabelOfFor(name: String?, languageTag: String?): String? {
     return SourceClients.localizedNameOf(name, languageTag) ?: name
 }
 
-/** "..." menu to switch source (instead of a flat chip row); source name shown only when showSourceName. */
+/** "..." menu to switch source (instead of a flat chip row); source name shown only when showSourceName.
+ *  [compact] shrinks the trigger to a 32dp button so the switch-source row stays
+ *  pill-height instead of the default 48dp IconButton height. */
 @Composable
-internal fun SourcePicker(source: String, labels: List<Pair<String, String>>? = null, showSourceName: Boolean = true, onSelect: (String) -> Unit) {
+internal fun SourcePicker(source: String, labels: List<Pair<String, String>>? = null, showSourceName: Boolean = true, compact: Boolean = false, onSelect: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val effLabels = labels ?: sourceLabels()
     Box {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (showSourceName) {
-                Text(effLabels.firstOrNull { it.first == source }?.second ?: source, style = MaterialTheme.typography.bodyMedium)
+                Text(effLabels.firstOrNull { it.first == source }?.second ?: source, style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.switch_source)) }
+            if (compact) {
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.MoreVert, stringResource(R.string.switch_source), Modifier.size(20.dp))
+                }
+            } else {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.switch_source)) }
+            }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             effLabels.forEach { (value, label) ->

@@ -2,6 +2,7 @@ package com.github.nothing3963.music
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
@@ -9,6 +10,9 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,6 +57,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Edge-to-edge so the layout reaches the display cutout / waterdrop
+        // area; the Compose shell insets its interactive content via
+        // WindowInsets.safeDrawing (see MainScreen). System bars follow
+        // the current dark/light theme.
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        enableEdgeToEdge(
+            statusBarStyle = if (night == Configuration.UI_MODE_NIGHT_YES) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (night == Configuration.UI_MODE_NIGHT_YES) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            }
+        )
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = night != Configuration.UI_MODE_NIGHT_YES
+            isAppearanceLightNavigationBars = night != Configuration.UI_MODE_NIGHT_YES
+        }
         // Reconcile launcher icon alias with the persisted selection.
         Thread {
             val pref = runBlocking(Dispatchers.IO) { Prefs.readAsync(this@MainActivity, Settings.AppIcon, "DEFAULT") }
@@ -64,6 +89,14 @@ class MainActivity : ComponentActivity() {
             val darkMode by Prefs.flow(ctx, Settings.DarkMode, "AUTO").collectAsState(initial = "AUTO")
             val pureBlack by Prefs.flow(ctx, Settings.PureBlack, false).collectAsState(initial = false)
             val disableScreenshot by Prefs.flow(ctx, Settings.DisableScreenshot, false).collectAsState(initial = false)
+            val screenOrientation by Prefs.flow(ctx, Settings.ScreenOrientation, "SYSTEM").collectAsState(initial = "SYSTEM")
+            LaunchedEffect(screenOrientation) {
+                requestedOrientation = when (screenOrientation.uppercase()) {
+                    "PORTRAIT" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    "LANDSCAPE" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                    else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                }
+            }
             LaunchedEffect(disableScreenshot) {
                 if (disableScreenshot) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

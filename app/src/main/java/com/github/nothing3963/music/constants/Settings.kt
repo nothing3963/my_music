@@ -15,6 +15,11 @@ object Settings {
     val PureBlack = booleanPreferencesKey("pureBlack")
     val PrivacyAgreed = booleanPreferencesKey("privacyAgreed")
     val PlayerTextAlignment = stringPreferencesKey("playerTextAlignment") // CENTER/START/END
+    val ScreenOrientation = stringPreferencesKey("screenOrientation") // SYSTEM/PORTRAIT/LANDSCAPE
+    val LandscapeCoverSide = stringPreferencesKey("landscapeCoverSide") // LEFT/RIGHT
+    val LandscapeNavSide = stringPreferencesKey("landscapeNavSide") // LEFT/RIGHT: side of the wide-window navigation rail (default LEFT)
+    val HomeLandscapeSidebar = stringPreferencesKey("homeLandscapeSidebar") // TOP/LEFT: home controls pinned top or in a left sidebar on landscape (default TOP)
+    val EdgeInsetPx = intPreferencesKey("edgeInsetPx") // manual whole-UI edge avoidance in physical px (default 0; user-tuned per device)
     val DefaultOpenTab = stringPreferencesKey("defaultOpenTab")
     val GridCellSize = stringPreferencesKey("gridCellSize")
     val ShowProfileQuote = booleanPreferencesKey("showProfileQuote")
@@ -60,6 +65,7 @@ object Settings {
     val ShowLyrics = booleanPreferencesKey("showLyrics")
     val PlayCoverStyle = stringPreferencesKey("playCoverStyle") // CIRCLE / SQUARE
     val TranslateLyrics = booleanPreferencesKey("translateLyrics")
+    val LyricsSourceOverrides = stringPreferencesKey("lyricsSourceOverrides") // mediaId=SOURCE;... per-song lyrics provider picks
     val LockQueue = booleanPreferencesKey("lockQueue")
     val DisableScreenshot = booleanPreferencesKey("disableScreenshot")
     val SearchSource = stringPreferencesKey("searchSource") // KUWO / YOUTUBE
@@ -87,6 +93,10 @@ object Settings {
     val KugouCookie = stringPreferencesKey("kugouCookie") // token/userid/dfid/mid from Kugou login
     val KuwoCookie = stringPreferencesKey("kuwoCookie") // optional logged-in Kuwo cookie (hidden setting)
     val KuwoUseBodian = booleanPreferencesKey("kuwoUseBodian") // Kuwo play-url: allow the Bodian signed-audioUrl fallback (default on)
+    val KugouUse7aApi = booleanPreferencesKey("kugouUse7aApi") // Kugou import via the third-party 7A API (default off)
+    val QqUse7aApi = booleanPreferencesKey("qqUse7aApi") // QQ import via the third-party 7A API (default off)
+    val KugouIgnoreWhenLoggedOut = booleanPreferencesKey("kugouIgnoreWhenLoggedOut") // Kugou: skip imports entirely while logged out (default off)
+    val QqIgnoreWhenLoggedOut = booleanPreferencesKey("qqIgnoreWhenLoggedOut") // QQ: skip entirely while logged out (default off)
 
     // downloads
     val CustomDownloadPath = stringPreferencesKey("custom_download_path")

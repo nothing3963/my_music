@@ -4,14 +4,20 @@ import android.widget.Toast
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -45,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -129,10 +136,34 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
     val visibleSet = visibleIdxs.toSet()
     val hiddenIdxs = queueItems.indices.filter { it !in visibleSet }
     val visibleItems = visibleIdxs.map { queueItems[it] }
+    // Landscape (wide windows only, and only once the queue is long enough
+    // to be worth splitting) shows the queue in two side-by-side columns;
+    // everything else keeps the original single column.
+    val queueAdaptive = LocalWindowAdaptive.current
+    val queueColumns = if (queueAdaptive.isLandscape && queueAdaptive.wide && visibleItems.size > 2) 2 else 1
     val currentVisibleIdxs by rememberUpdatedState(visibleIdxs)
+    val currentQueueCols by rememberUpdatedState(queueColumns)
+    // Landscape: the title/count/action header scrolls away with the queue
+    // (first lazy item) instead of staying pinned and eating the short
+    // screen height. Portrait keeps the pinned header.
+    val scrollableHeader = queueAdaptive.isLandscape
     Column(Modifier.fillMaxSize()) {
+        // The queue is single-column in portrait, where drag-reorder moves
+        // items 1:1 along the vertical axis. In landscape it splits into
+        // two columns (queueColumns) and the drag step below moves a whole
+        // visual row at a time. Wide windows keep the capped centered
+        // column (contentMaxWidth) so rows don't stretch edge to edge.
+        val adaptive = LocalWindowAdaptive.current
+        val queueMaxW = adaptive.contentMaxWidth
+        val queueListMaxW = queueMaxW
+        @Composable
+        fun queueHeader() {
+        Box(
+            Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.then(if (queueMaxW == Dp.Unspecified) Modifier else Modifier.widthIn(max = queueMaxW)).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.Top
         ) {
             Column(Modifier.weight(1f)) {
@@ -278,13 +309,27 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(visibleItems) { viewPos, mi ->
+        }
+        }
+        if (!scrollableHeader) queueHeader()
+        Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        // Portrait: single LazyColumn (the vertical drag math maps 1:1 to
+        // rows). Landscape: two-column LazyVerticalGrid (the drag step below
+        // moves a whole visual row at a time). Both share the cell below.
+        val listModifier = Modifier.fillMaxSize().then(if (queueListMaxW == Dp.Unspecified) Modifier else Modifier.widthIn(max = queueListMaxW))
+        if (queueColumns == 1) {
+        LazyColumn(listModifier) {
+            if (scrollableHeader) {
+                item(key = "__queue_header__") { queueHeader() }
+            }
+            itemsIndexed(visibleItems, key = { _, it -> it.mediaId }) { _, item ->
+                val mi = item
+                val viewPos = visibleItems.indexOf(mi)
                 val i = visibleIdxs[viewPos]
                 val updMediaId by rememberUpdatedState(mi.mediaId)
                 val songItem = mediaItemToSongItem(mi, if (i == curIdx && c.duration > 0) c.duration / 1000 else -1)
                 Box(
-                    Modifier.then(
+                    Modifier.fillMaxWidth().then(
                         if (dragIndex == i) Modifier.offset { IntOffset(0, dragOffsetY.roundToInt()) }.zIndex(1f)
                         else Modifier
                     )
@@ -292,7 +337,7 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                     OrigSongRow(
                         songItem, vm, controller, SongRowVariant.Menu, SUB_ARTIST_DURATION,
                         onClick = {
-                            val mid = mi.mediaId
+                            val mid = item.mediaId
                             if (selectedKey == mid) {
                                 StreamResolver.pendingNext.value = null
                                 c.seekTo(i, 0L); c.play()
@@ -304,6 +349,10 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                         selected = selectedKey == mi.mediaId,
                         showPlayMenuItem = true,
                         libraryContext = true,
+                        // Keep the original 68dp rows here: drag-reorder math
+                        // is hard-coded to itemHeightPx (68dp), so compact
+                        // rows would make every drag step land one slot off.
+                        compact = false,
                         onPlayNow = { c.seekTo(i, 0L); c.play() },
                         showDragHandle = true,
                         dragHandleModifier = if (lockQueue) Modifier else Modifier.pointerInput(Unit) {
@@ -335,7 +384,16 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                                         val visNow = currentVisibleIdxs
                                         val viewCur = visNow.indexOf(cur)
                                         if (viewCur >= 0) {
-                                            val viewTarget = (viewCur + (dragOffsetY / itemHeightPx).roundToInt()).coerceIn(0, visNow.lastIndex)
+                                            // One drag row-step = one item in the single
+                                            // column, one whole visual row (queueColumns
+                                            // items) in the landscape grid.
+                                            val colsNow = currentQueueCols.coerceAtLeast(1)
+                                            val viewTarget = if (colsNow == 1) {
+                                                (viewCur + (dragOffsetY / itemHeightPx).roundToInt()).coerceIn(0, visNow.lastIndex)
+                                            } else {
+                                                val rowDelta = (dragOffsetY / itemHeightPx).roundToInt() * colsNow
+                                                ((viewCur + rowDelta - (viewCur % colsNow)) + (viewCur % colsNow)).coerceIn(0, visNow.lastIndex)
+                                            }
                                             if (viewTarget != viewCur) {
                                                 val target = visNow[viewTarget]
                                                 val newList = list.toMutableList()
@@ -344,7 +402,7 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                                                 queueItems = newList
                                                 c.moveMediaItem(cur, target)
                                                 dragIndex = target
-                                                dragOffsetY -= (viewTarget - viewCur) * itemHeightPx
+                                                dragOffsetY -= ((viewTarget - viewCur) / colsNow) * itemHeightPx
                                             }
                                         }
                                     }
@@ -376,6 +434,122 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
                     }
                 }
             }
+        }
+        } else {
+        LazyVerticalGrid(columns = GridCells.Fixed(queueColumns), modifier = listModifier) {
+            if (scrollableHeader) {
+                item(key = "__queue_header__", span = { GridItemSpan(maxLineSpan) }) { queueHeader() }
+            }
+            gridItemsIndexed(visibleItems, key = { _, it -> it.mediaId }) { _, item ->
+                // Same cell as the portrait list: each wrapped cell fills
+                // its grid slot, and the drag step moves a whole row.
+                val mi = item
+                val viewPos = visibleItems.indexOf(mi)
+                val i = visibleIdxs[viewPos]
+                val updMediaId by rememberUpdatedState(mi.mediaId)
+                val songItem = mediaItemToSongItem(mi, if (i == curIdx && c.duration > 0) c.duration / 1000 else -1)
+                Box(
+                    Modifier.fillMaxWidth().then(
+                        if (dragIndex == i) Modifier.offset { IntOffset(0, dragOffsetY.roundToInt()) }.zIndex(1f)
+                        else Modifier
+                    )
+                ) {
+                    OrigSongRow(
+                        songItem, vm, controller, SongRowVariant.Menu, SUB_ARTIST_DURATION,
+                        onClick = {
+                            val mid = item.mediaId
+                            if (selectedKey == mid) {
+                                StreamResolver.pendingNext.value = null
+                                c.seekTo(i, 0L); c.play()
+                            } else {
+                                StreamResolver.pendingNext.value = mid to i
+                            }
+                        },
+                        onOpen = onOpen, queueIndex = i,
+                        selected = selectedKey == mi.mediaId,
+                        showPlayMenuItem = true,
+                        libraryContext = true,
+                        compact = false,
+                        onPlayNow = { c.seekTo(i, 0L); c.play() },
+                        showDragHandle = true,
+                        dragHandleModifier = if (lockQueue) Modifier else Modifier.pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    val list = currentQueue
+                                    val id = updMediaId
+                                    dragId = id
+                                    dragOcc = list.take(i).count { it.mediaId == id }
+                                    dragIndex = i
+                                    dragOffsetY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    dragOffsetY += dragAmount.y
+                                    val list = currentQueue
+                                    val id = dragId
+                                    val cur = if (id == null) -1 else {
+                                        var seen = -1
+                                        var found = -1
+                                        for (idx in list.indices) {
+                                            if (list[idx].mediaId == id) {
+                                                seen++
+                                                if (seen == dragOcc) { found = idx; break }
+                                            }
+                                        }
+                                        found
+                                    }
+                                    if (cur >= 0) {
+                                        val visNow = currentVisibleIdxs
+                                        val viewCur = visNow.indexOf(cur)
+                                        if (viewCur >= 0) {
+                                            val colsNow = currentQueueCols.coerceAtLeast(1)
+                                            val viewTarget = if (colsNow == 1) {
+                                                (viewCur + (dragOffsetY / itemHeightPx).roundToInt()).coerceIn(0, visNow.lastIndex)
+                                            } else {
+                                                val rowDelta = (dragOffsetY / itemHeightPx).roundToInt() * colsNow
+                                                ((viewCur + rowDelta - (viewCur % colsNow)) + (viewCur % colsNow)).coerceIn(0, visNow.lastIndex)
+                                            }
+                                            if (viewTarget != viewCur) {
+                                                val target = visNow[viewTarget]
+                                                val newList = list.toMutableList()
+                                                val moved = newList.removeAt(cur)
+                                                newList.add(target, moved)
+                                                queueItems = newList
+                                                c.moveMediaItem(cur, target)
+                                                dragIndex = target
+                                                dragOffsetY -= ((viewTarget - viewCur) / colsNow) * itemHeightPx
+                                            }
+                                        }
+                                    }
+                                    change.consume()
+                                },
+                                onDragEnd = { dragIndex = null; dragId = null; dragOffsetY = 0f },
+                                onDragCancel = { dragIndex = null; dragId = null; dragOffsetY = 0f }
+                            )
+                        }
+                    )
+                }
+            }
+            if (hiddenIdxs.isNotEmpty()) {
+                item(key = "queue_hidden_header", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(hiddenSectionTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(4.dp))
+                        Text(hiddenHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                gridItemsIndexed(hiddenIdxs) { _, gi ->
+                    val mi = queueItems[gi]
+                    Box(Modifier.alpha(0.45f)) {
+                        OrigSongRow(
+                            mediaItemToSongItem(mi), vm, controller, SongRowVariant.Menu, SUB_ARTIST_DURATION,
+                            onClick = {}, onOpen = onOpen, queueIndex = gi,
+                            selected = false, showPlayMenuItem = false, libraryContext = true
+                        )
+                    }
+                }
+            }
+        }
+        }
         }
     }
     if (showSaveQueue) {

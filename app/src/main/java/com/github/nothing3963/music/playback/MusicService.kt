@@ -2,9 +2,13 @@ package com.github.nothing3963.music.playback
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -132,7 +136,14 @@ object StreamResolver {
     /** Unified semantic registry built by [SourceClients] (each client implements
      *  SongSource and declares its capabilities). Rebuilt on proxy changes. */
     /** Host hooks handed to source descriptors (Kuwo Bodian toggle, YouTube visitor-data readiness). */
-    @Volatile var hooks: HostHooks = HostHooks(kuwoUseBodian = { kuwoUseBodian }, ensureReady = { ensureVisitorData() })
+    @Volatile var hooks: HostHooks = HostHooks(
+        kuwoUseBodian = { kuwoUseBodian },
+        kugouUse7aApi = { kugouUse7aApi },
+        qqUse7aApi = { qqUse7aApi },
+        kugouIgnoreWhenLoggedOut = { kugouIgnoreWhenLoggedOut },
+        qqIgnoreWhenLoggedOut = { qqIgnoreWhenLoggedOut },
+        ensureReady = { ensureVisitorData() }
+    )
 
     /** Login sessions shared across proxy rebuilds, created once from the descriptor registry. */
     @Volatile var sessions: Map<Source, SourceSession> = SourceClients.buildSessions()
@@ -160,6 +171,18 @@ object StreamResolver {
 
     /** Kuwo play-url chain: allow the Bodian signed-audioUrl fallback (default on). */
     @Volatile var kuwoUseBodian: Boolean = true
+
+    /** Kugou import: prefer the third-party 7A API so imports work without login (default off). */
+    @Volatile var kugouUse7aApi: Boolean = false
+
+    /** QQ import: prefer the third-party 7A API so imports work without login (default off). */
+    @Volatile var qqUse7aApi: Boolean = false
+
+    /** Kugou import: skip the source entirely while not logged in (default off). */
+    @Volatile var kugouIgnoreWhenLoggedOut: Boolean = false
+
+    /** QQ: skip the source entirely while not logged in (default off). */
+    @Volatile var qqIgnoreWhenLoggedOut: Boolean = false
 
     /** Normalized names of blacklisted artists (see Settings.ArtistBlacklist). */
     @Volatile var blacklistKeys: Set<String> = emptySet()
@@ -264,6 +287,10 @@ object StreamResolver {
         listenQualities = config.listenQualities
         downloadQualities = config.downloadQualities
         kuwoUseBodian = config.kuwoUseBodian
+        kugouUse7aApi = config.kugouUse7aApi
+        qqUse7aApi = config.qqUse7aApi
+        kugouIgnoreWhenLoggedOut = config.kugouIgnoreWhenLoggedOut
+        qqIgnoreWhenLoggedOut = config.qqIgnoreWhenLoggedOut
         qualityRetryEnabled = config.qualityRetryEnabled
         // Source switches rebuild the playback-visibility view: songs of a
         // just-closed source leave the view (parked, not removed), songs of
@@ -303,6 +330,10 @@ object StreamResolver {
                 Prefs.readAsync(ctx, Settings.DownloadAudioQuality, "HIGH")
             ),
             kuwoUseBodian = Prefs.readAsync(ctx, Settings.KuwoUseBodian, true),
+            kugouUse7aApi = Prefs.readAsync(ctx, Settings.KugouUse7aApi, false),
+            qqUse7aApi = Prefs.readAsync(ctx, Settings.QqUse7aApi, false),
+            kugouIgnoreWhenLoggedOut = Prefs.readAsync(ctx, Settings.KugouIgnoreWhenLoggedOut, false),
+            qqIgnoreWhenLoggedOut = Prefs.readAsync(ctx, Settings.QqIgnoreWhenLoggedOut, false),
             qualityRetryEnabled = parseSourceSet(
                 Prefs.readAsync(ctx, Settings.SourceQualityRetryEnabled, formatSources(all)),
                 all
@@ -696,6 +727,8 @@ class MusicService : MediaLibraryService() {
             private set
         const val ROOT_ID = "root"
         private const val MIN_MEASURE_SECONDS = 20
+        /** Reconnect-resume window after a Bluetooth-disconnect auto-pause. */
+        private const val BLUETOOTH_RESUME_WINDOW_MS = 5 * 60 * 1000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -720,6 +753,16 @@ class MusicService : MediaLibraryService() {
     private var normalizationJob: Job? = null
 
     private val mediaEvictor = MutableLruEvictor(1024L * 1024L * 1024L)
+
+    private var audioManager: AudioManager? = null
+    private var bluetoothAudioCallback: AudioDeviceCallback? = null
+    /** True once a Bluetooth audio sink has been seen since service start. */
+    @Volatile private var hasSeenBluetoothAudioDevice = false
+    /** Elapsed-realtime time of the Bluetooth auto-pause awaiting a reconnect
+     *  resume; -1 when nothing is owed. Cleared when playback becomes ready
+     *  again by any other means (manual play, auto-resume) so a manual pause
+     *  after a disconnect is never mistaken for ours. */
+    @Volatile private var bluetoothAutoPausedAtMs = -1L
 
     @Volatile private var stopOnTaskClearVolatile: Boolean = false
 
@@ -821,6 +864,8 @@ class MusicService : MediaLibraryService() {
                         if (!playWhenReady) {
                             flushPlayProgress(this@MusicService.player?.currentPosition ?: lastObservedPosMs)
                             saveQueue()
+                        } else {
+                            bluetoothAutoPausedAtMs = -1L
                         }
                     }
 
@@ -976,6 +1021,7 @@ class MusicService : MediaLibraryService() {
         notifProvider = provider
         setMediaNotificationProvider(provider)
         session = MediaLibrarySession.Builder(this, player!!, callback).build()
+        startBluetoothAudioWatch()
         restoreQueue()
         // Persist playback position periodically so a process killed while
         // playing still resumes near the right spot instead of track start.
@@ -1154,7 +1200,84 @@ class MusicService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
+    private fun isBluetoothAudioType(type: Int): Boolean = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_HEARING_AID,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        AudioDeviceInfo.TYPE_HEARING_AID -> true
+        else -> false
+    }
+
+    private fun startBluetoothAudioWatch() {
+        val manager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        audioManager = manager
+        // A Bluetooth sink already connected at service start counts as seen:
+        // only the added-callback runs later when it disconnects.
+        runCatching {
+            if (manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isBluetoothAudioType(it.type) }) {
+                hasSeenBluetoothAudioDevice = true
+            }
+        }
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                if (!addedDevices.any { isBluetoothAudioType(it.type) }) return
+                hasSeenBluetoothAudioDevice = true
+                // Resume only playback we auto-paused on the last disconnect,
+                // still inside the reconnect window, and only when the player
+                // is merely paused (not ended / not already playing).
+                val sincePause = SystemClock.elapsedRealtime() - bluetoothAutoPausedAtMs
+                if (bluetoothAutoPausedAtMs >= 0L &&
+                    sincePause >= 0L && sincePause < BLUETOOTH_RESUME_WINDOW_MS) {
+                    bluetoothAutoPausedAtMs = -1L
+                    val p = player
+                    if (p != null && !p.isPlaying && p.playbackState != Player.STATE_ENDED) {
+                        p.play()
+                        Timber.i("Resumed playback: Bluetooth audio reconnected")
+                    }
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                val removedBluetooth = removedDevices.filter { isBluetoothAudioType(it.type) }
+                if (removedBluetooth.isEmpty()) return
+                if (!hasSeenBluetoothAudioDevice) return
+                // The removed set can be stale during transitions: re-read the
+                // live device list and only pause when no Bluetooth audio sink
+                // remains at all (another device still connected, or quickly
+                // reconnected, keeps playback running).
+                val anyBluetoothLeft = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    .any { isBluetoothAudioType(it.type) }
+                if (!anyBluetoothLeft) {
+                    hasSeenBluetoothAudioDevice = false
+                    val p = player
+                    if (p != null && p.isPlaying) {
+                        bluetoothAutoPausedAtMs = SystemClock.elapsedRealtime()
+                        p.pause()
+                        Timber.i("Paused playback: last Bluetooth audio device disconnected")
+                    }
+                }
+            }
+        }
+        bluetoothAudioCallback = callback
+        // audioDeviceCallback needs the main looper; ExoPlayer is confined to
+        // the main/application thread, so callbacks land on the right thread.
+        runCatching { manager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
+            .onFailure { Timber.w(it, "Bluetooth audio watch registration failed") }
+    }
+
+    private fun stopBluetoothAudioWatch() {
+        val callback = bluetoothAudioCallback ?: return
+        runCatching { audioManager?.unregisterAudioDeviceCallback(callback) }
+        bluetoothAudioCallback = null
+        audioManager = null
+        hasSeenBluetoothAudioDevice = false
+        bluetoothAutoPausedAtMs = -1L
+    }
+
     override fun onDestroy() {
+        stopBluetoothAudioWatch()
         flushPlayProgress(lastObservedPosMs)
         saveQueue()
         session?.run { player.release(); release() }

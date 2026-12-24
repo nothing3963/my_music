@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +54,8 @@ import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Screenshot
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.SkipNext
@@ -141,9 +145,21 @@ import java.time.LocalDate
 
 @Composable
 internal fun SettingsScaffoldPage(title: String, onBack: () -> Unit, content: LazyListScope.() -> Unit) {
+    val maxW = LocalWindowAdaptive.current.contentMaxWidth
     Column(Modifier.fillMaxSize()) {
-        OrigTopBar(title, onBack)
-        LazyColumn(Modifier.fillMaxSize()) { content() }
+        // Cap the top bar together with the list on wide windows: a
+        // full-width bar over a centered column threw the back button and
+        // title to opposite edges of a tablet.
+        if (maxW == androidx.compose.ui.unit.Dp.Unspecified) {
+            OrigTopBar(title, onBack)
+        } else {
+            Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                Box(Modifier.fillMaxWidth().widthIn(max = maxW)) { OrigTopBar(title, onBack) }
+            }
+        }
+        CenteredMaxWidth(maxW) {
+            LazyColumn(Modifier.fillMaxSize()) { content() }
+        }
     }
 }
 
@@ -562,7 +578,7 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                     title = { Text(stringResource(R.string.backup_import)) },
                     text = {
                         Column(
-                            Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())
+                            Modifier.heightIn(max = if (LocalWindowAdaptive.current.lowHeight) 240.dp else 360.dp).verticalScroll(rememberScrollState())
                         ) {
                             Text(
                                 stringResource(R.string.backup_import_select_note),
@@ -1000,6 +1016,58 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                                 setQualityRetry(if (on) qualityRetryEnabled + src else qualityRetryEnabled - src)
                             }
                         }
+                        if (src == Source.KUGOU) {
+                            item {
+                                BoolSetting(
+                                    stringResource(R.string.kugou_use_7a),
+                                    stringResource(R.string.kugou_use_7a_sub),
+                                    Settings.KugouUse7aApi, false, null,
+                                    // BoolSetting writes asynchronously; re-write sequentially so the refresh reads the new value.
+                                    onChanged = { v -> scope.launch(Dispatchers.IO) {
+                                        Prefs.write(ctx, Settings.KugouUse7aApi, v)
+                                        vm.refreshSourceConfig()
+                                    } }
+                                )
+                            }
+                            item {
+                                BoolSetting(
+                                    stringResource(R.string.ignore_when_logged_out),
+                                    stringResource(R.string.ignore_when_logged_out_sub),
+                                    Settings.KugouIgnoreWhenLoggedOut, false, null,
+                                    // BoolSetting writes asynchronously; re-write sequentially so the refresh reads the new value.
+                                    onChanged = { v -> scope.launch(Dispatchers.IO) {
+                                        Prefs.write(ctx, Settings.KugouIgnoreWhenLoggedOut, v)
+                                        vm.refreshSourceConfig()
+                                    } }
+                                )
+                            }
+                        }
+                        if (src == Source.QQ) {
+                            item {
+                                BoolSetting(
+                                    stringResource(R.string.qq_use_7a),
+                                    stringResource(R.string.qq_use_7a_sub),
+                                    Settings.QqUse7aApi, false, null,
+                                    // BoolSetting writes asynchronously; re-write sequentially so the refresh reads the new value.
+                                    onChanged = { v -> scope.launch(Dispatchers.IO) {
+                                        Prefs.write(ctx, Settings.QqUse7aApi, v)
+                                        vm.refreshSourceConfig()
+                                    } }
+                                )
+                            }
+                            item {
+                                BoolSetting(
+                                    stringResource(R.string.ignore_when_logged_out),
+                                    stringResource(R.string.ignore_when_logged_out_sub),
+                                    Settings.QqIgnoreWhenLoggedOut, false, null,
+                                    // BoolSetting writes asynchronously; re-write sequentially so the refresh reads the new value.
+                                    onChanged = { v -> scope.launch(Dispatchers.IO) {
+                                        Prefs.write(ctx, Settings.QqIgnoreWhenLoggedOut, v)
+                                        vm.refreshSourceConfig()
+                                    } }
+                                )
+                            }
+                        }
                         if (src == Source.KUWO) {
                             item {
                                 BoolSetting(
@@ -1068,6 +1136,12 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
             val alignStartStr = stringResource(R.string.text_align_start)
             val alignCenterStr = stringResource(R.string.text_align_center)
             val alignEndStr = stringResource(R.string.text_align_end)
+            val orientationPortraitStr = stringResource(R.string.orientation_portrait)
+            val orientationLandscapeStr = stringResource(R.string.orientation_landscape)
+            val coverSideLeftStr = stringResource(R.string.cover_side_left)
+            val coverSideRightStr = stringResource(R.string.cover_side_right)
+            val homeControlsLeftStr = stringResource(R.string.home_controls_left)
+            val homeControlsTopStr = stringResource(R.string.home_controls_top)
             val tabHomeStr = stringResource(R.string.tab_home)
             val tabSongsStr = stringResource(R.string.songs)
             val tabNowPlayingStr = stringResource(R.string.now_playing)
@@ -1087,6 +1161,39 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                     labelMapper = { v -> when (v) { "START" -> alignStartStr; "END" -> alignEndStr; else -> alignCenterStr } })
             }
             item { BoolSetting(stringResource(R.string.show_lyrics_default), null, Settings.ShowLyrics, false, Icons.Filled.Subtitles) }
+            item { SectionHeader(stringResource(R.string.section_orientation)) }
+            item {
+                ChoiceSetting(stringResource(R.string.screen_orientation), null, Settings.ScreenOrientation, "SYSTEM", listOf("SYSTEM", "PORTRAIT", "LANDSCAPE"), Icons.Filled.ScreenRotation,
+                    labelMapper = { v -> when (v) { "PORTRAIT" -> orientationPortraitStr; "LANDSCAPE" -> orientationLandscapeStr; else -> followSystemLabel } })
+            }
+            item {
+                ChoiceSetting(stringResource(R.string.landscape_cover_side), null, Settings.LandscapeCoverSide, "LEFT", listOf("LEFT", "RIGHT"), Icons.Filled.SwapHoriz,
+                    labelMapper = { v -> if (v == "RIGHT") coverSideRightStr else coverSideLeftStr })
+            }
+            item {
+                ChoiceSetting(stringResource(R.string.landscape_nav_side), null, Settings.LandscapeNavSide, "LEFT", listOf("LEFT", "RIGHT"), Icons.Filled.SwapHoriz,
+                    labelMapper = { v -> if (v == "RIGHT") coverSideRightStr else coverSideLeftStr })
+            }
+            item {
+                ChoiceSetting(stringResource(R.string.home_landscape_sidebar), null, Settings.HomeLandscapeSidebar, "TOP", listOf("TOP", "LEFT"), Icons.Filled.SwapHoriz,
+                    labelMapper = { v -> if (v == "LEFT") homeControlsLeftStr else homeControlsTopStr })
+            }
+            item {
+                val edgeInset by Prefs.flow(ctx, Settings.EdgeInsetPx, 0).collectAsState(initial = 0)
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(stringResource(R.string.edge_inset_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.edge_inset_sub), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = edgeInset.toFloat(),
+                        onValueChange = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.EdgeInsetPx, it.toInt()) } },
+                        valueRange = 0f..60f,
+                        steps = 59
+                    )
+                    Text("$edgeInset px", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item { SectionHeader(stringResource(R.string.songs_tab_order)) }
+            item { SongsTabOrderSetting() }
             item { SectionHeader(stringResource(R.string.section_misc)) }
             item {
                 ChoiceSetting(stringResource(R.string.default_open_tab), null, Settings.DefaultOpenTab, "Home",
@@ -1102,8 +1209,6 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                     listOf("", "ZH", "TW", "EN"), Icons.Filled.Language,
                     labelMapper = { v -> when (v) { "EN" -> "English"; "ZH" -> "简体中文"; "TW" -> "繁體中文"; else -> followSystemLabel } })
             }
-            item { SectionHeader(stringResource(R.string.songs_tab_order)) }
-            item { SongsTabOrderSetting() }
             item { SectionHeader(stringResource(R.string.app_icon_title)) }
             item {
                 val appIcon by Prefs.flow(ctx, Settings.AppIcon, "DEFAULT").collectAsState(initial = "DEFAULT")
@@ -1163,12 +1268,10 @@ internal fun SessionSetting(session: SourceSession) {
     var qrStatus by remember { mutableIntStateOf(-1) }
     val webView = remember { arrayOfNulls<WebView>(1) }
     val qrProvider = remember(session) {
-        if (session.source == Source.KUGOU) {
-            // Null-safe: an unloaded (disabled) Kugou has no client to log in with.
-            StreamResolver.sourceOrNull(Source.KUGOU)?.let { client ->
-                StreamResolver.descriptorOf(Source.KUGOU).qrLogin(client)
-            }
-        } else null
+        // Null-safe: an unloaded (disabled) source has no client to log in with.
+        StreamResolver.sourceOrNull(session.source)?.let { client ->
+            StreamResolver.descriptorOf(session.source).qrLogin(client)
+        }
     }
 
     Row(
@@ -1202,7 +1305,11 @@ internal fun SessionSetting(session: SourceSession) {
             onDismissRequest = { open = false },
             title = { Text(stringResource(R.string.cookie_login_title)) },
             text = {
-                Column {
+                // Short landscape (~<500dp tall): cap + scroll the dialog
+                // body, and shrink the QR/WebView so the 360dp WebView no
+                // longer pushes the whole dialog off a landscape phone.
+                val loginLowH = LocalWindowAdaptive.current.lowHeight
+                Column(Modifier.heightIn(max = if (loginLowH) 280.dp else 520.dp).verticalScroll(rememberScrollState())) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { mode = 0 }) {
                             Text(
@@ -1267,13 +1374,13 @@ internal fun SessionSetting(session: SourceSession) {
                                         if (st.status == 0) break
                                     }
                                 }
-                                Column(
+                                    Column(
                                     Modifier.fillMaxWidth(),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     val bmp = qrImage
                                     if (bmp != null) {
-                                        Image(bmp.asImageBitmap(), null, Modifier.size(220.dp))
+                                        Image(bmp.asImageBitmap(), null, Modifier.size(if (loginLowH) 140.dp else 220.dp))
                                     } else {
                                         CircularProgressIndicator()
                                     }
@@ -1322,7 +1429,7 @@ internal fun SessionSetting(session: SourceSession) {
                                         loadUrl(session.loginUrl)
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth().height(360.dp)
+                                modifier = Modifier.fillMaxWidth().height(if (loginLowH) 160.dp else 360.dp)
                             )
                         }
                     }

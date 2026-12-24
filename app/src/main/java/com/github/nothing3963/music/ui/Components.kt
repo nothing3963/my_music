@@ -20,19 +20,21 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -85,6 +87,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.Preferences
@@ -136,6 +139,11 @@ import kotlin.math.roundToInt
 
 @Composable
 fun OrigTopBar(title: String, onBack: () -> Unit) {
+    // Top strip is owned by the host (MainScreen's content top pad, or
+    // the Scaffold top-bar pad for detail routes). No side cutout
+    // avoidance here: landscape side-edge punch-holes are small and
+    // tested fine without a side push (2026-12-25), and portrait top
+    // holes are covered by the host's status strip.
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -148,17 +156,25 @@ fun OrigTopBar(title: String, onBack: () -> Unit) {
     }
 }
 
+/** Shared height of the capsule controls (search pill, pill tab bar,
+ *  category chips) so they all line up at exactly the same height. */
+internal val CapsuleControlHeight = 32.dp
+
 @Composable
-fun SearchBarPill(onClick: () -> Unit) {
+fun SearchBarPill(onClick: () -> Unit, modifier: Modifier = Modifier, horizontalPadding: Dp = 16.dp) {
+    // No cutout avoidance on the pill itself: the host page's top
+    // strip (status-bar height) already clears a portrait top hole,
+    // and a landscape side-edge hole is small enough to sit beside
+    // the pill without a side push (tested 2026-12-25).
     Surface(
         onClick = onClick, shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+        modifier = modifier.fillMaxWidth().padding(horizontal = horizontalPadding)
     ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(12.dp))
-            Text("Search", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+        Row(Modifier.heightIn(min = CapsuleControlHeight).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Search", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -287,7 +303,9 @@ fun OrigSongRow(
     showPlayMenuItem: Boolean = false,
     onPlayNow: (() -> Unit)? = null,
     /** Song info was opened from a library/queue/playlist page (album stays in the library). */
-    libraryContext: Boolean = false
+    libraryContext: Boolean = false,
+    /** Compact row (short landscape / two-column lists): smaller cover and tighter padding so more rows fit the scarce height. Defaults to the window's lowHeight so existing call sites pick it up automatically; queue keeps its 68dp rows by passing compact=false. */
+    compact: Boolean = LocalWindowAdaptive.current.lowHeight
 ) {
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -336,10 +354,10 @@ fun OrigSongRow(
     Row(
         Modifier.fillMaxWidth()
             .background(if (selected && !isCurrent) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp),
+            .clickable { onClick() }.padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Box(Modifier.size(if (compact) 40.dp else 52.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             AsyncImage(
                 model = item.thumbnailUrl, contentDescription = null,
                 modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
@@ -349,7 +367,7 @@ fun OrigSongRow(
                 Icon(Icons.Filled.Equalizer, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(26.dp))
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -380,7 +398,7 @@ fun OrigSongRow(
             )
         }
         if (showDragHandle) {
-            Box(dragHandleModifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Box(dragHandleModifier.size(if (compact) 40.dp else 48.dp), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.DragHandle, stringResource(R.string.drag_reorder), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -676,7 +694,11 @@ fun SaveToPlaylistDialog(vm: AppViewModel, items: List<SongItem>, onDismiss: () 
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.add_to_playlist)) },
         text = {
-            Column {
+            // Short landscape windows: cap the list and scroll it, so the
+            // dialog never spills off a <500dp-high screen (15 rows at
+            // ~44dp plus the header already overflowed).
+            val dlgAdaptive = LocalWindowAdaptive.current
+            Column(Modifier.heightIn(max = if (dlgAdaptive.lowHeight) 260.dp else 360.dp).verticalScroll(rememberScrollState())) {
                 if (creating) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.playlist_name)) }, singleLine = true)
                 } else {
@@ -686,7 +708,7 @@ fun SaveToPlaylistDialog(vm: AppViewModel, items: List<SongItem>, onDismiss: () 
                             Modifier.fillMaxWidth().clickable {
                                 scope.launch(Dispatchers.IO) { vm.addToPlaylist(p.id, items) }
                                 onDismiss()
-                            }.padding(vertical = 10.dp),
+                            }.padding(horizontal = 4.dp, vertical = if (dlgAdaptive.lowHeight) 6.dp else 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Filled.QueueMusic, null)
@@ -716,7 +738,7 @@ fun SaveToPlaylistDialog(vm: AppViewModel, items: List<SongItem>, onDismiss: () 
 
 /** Overflow actions for a whole song list: add-all-to-queue / save-as-local-playlist. */
 @Composable
-fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, overflowExtraAtBottom: Boolean = false, showRefreshAll: Boolean = false, onPlayAll: ((List<SongItem>) -> Unit)? = null, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, onExpandAll: (suspend () -> List<SongItem>)? = null) {
+fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, overflowExtraAtBottom: Boolean = false, showRefreshAll: Boolean = false, onPlayAll: ((List<SongItem>) -> Unit)? = null, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false, onLoadMore: (() -> Unit)? = null, loadingMore: Boolean = false) {
     var menu by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -832,6 +854,18 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
                     }
                 })
             }
+            if (onFetchAll != null) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.fetch_all_songs)) }, onClick = {
+                    menu = false
+                    if (!fetchingAll) onFetchAll.invoke()
+                }, enabled = !fetchingAll)
+            }
+            if (onLoadMore != null) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.load_more)) }, onClick = {
+                    menu = false
+                    if (!loadingMore) onLoadMore.invoke()
+                }, enabled = !loadingMore)
+            }
         }
     }
     toast?.let { msg ->
@@ -842,8 +876,16 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
 
 /** Play-all pill plus overflow menu (add to queue / save as playlist). */
 @Composable
-fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, filterActive: Boolean = false, onToggleFilter: (() -> Unit)? = null, onPlayAll: ((List<SongItem>) -> Unit)? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false) {
+fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, filterActive: Boolean = false, onToggleFilter: (() -> Unit)? = null, onPlayAll: ((List<SongItem>) -> Unit)? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false, onLoadMore: (() -> Unit)? = null, loadingMore: Boolean = false) {
     val scope = rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // "Fetch all" always lives in the "..." menu now. "Load more" stays
+        // in the row while the play-all pill keeps ~144dp; in narrower rows
+        // (e.g. the ~280dp landscape detail left column) it joins fetch-all
+        // in the menu so the pill does not collapse into a circle.
+        val fixedIcons = 48.dp * ((if (onToggleFilter != null) 1 else 0) + 1)
+        val loadWidth = if (onLoadMore != null) 48.dp else 0.dp
+        val showLoadMoreInRow = onLoadMore != null && (maxWidth - fixedIcons - loadWidth) >= 144.dp
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Surface(
             onClick = {
@@ -860,17 +902,23 @@ fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, contro
                 Text(stringResource(R.string.play_all), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
             }
         }
-        if (onFetchAll != null) {
-            IconButton(onClick = onFetchAll, enabled = !fetchingAll) {
-                if (fetchingAll) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Filled.CloudDownload, contentDescription = stringResource(R.string.fetch_all_songs))
-                }
-            }
-        }
         if (onToggleFilter != null) {
             FilterToggleButton(active = filterActive, onClick = onToggleFilter)
+        }
+        // "Load more" sits immediately left of the "..." overflow menu.
+        // "Fetch all" is menu-only now: with a "load more" icon in the row,
+        // the cloud-download fetch-all button is redundant here and only
+        // crowds narrow landscape rows. It lives in the "..." menu below.
+        // "Load more" sits immediately left of the "..." overflow menu when
+        // it fits in the row; otherwise ListActionsMenu shows it there.
+        if (showLoadMoreInRow) {
+            IconButton(onClick = { onLoadMore?.invoke() }, enabled = !loadingMore) {
+                if (loadingMore) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.ExpandMore, contentDescription = stringResource(R.string.load_more))
+                }
+            }
         }
         ListActionsMenu(
             items, title, vm, controller,
@@ -881,8 +929,13 @@ fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, contro
             hideSaveAsLocal = hideSaveAsLocal,
             syncPlaylistId = syncPlaylistId,
             coverUrl = coverUrl,
-            onExpandAll = onExpandAll
+            onExpandAll = onExpandAll,
+            onFetchAll = onFetchAll,
+            fetchingAll = fetchingAll,
+            onLoadMore = if (showLoadMoreInRow) null else onLoadMore,
+            loadingMore = loadingMore
         )
+    }
     }
 }
 
@@ -1139,6 +1192,7 @@ internal fun PillTabBar(
     selectedKey: String,
     modifier: Modifier = Modifier,
     tabIcons: Map<String, ImageVector> = emptyMap(),
+    compact: Boolean = false,
     onSelect: (String) -> Unit
 ) {
     Surface(
@@ -1152,7 +1206,8 @@ internal fun PillTabBar(
             val fits = maxWidth >= needed
             Row(
                 (if (fits) Modifier.fillMaxWidth() else Modifier.horizontalScroll(rememberScrollState()))
-                    .padding(3.dp),
+                    .heightIn(min = CapsuleControlHeight)
+                    .padding(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1160,10 +1215,11 @@ internal fun PillTabBar(
                     val sel = key == selectedKey
                     Box(
                         (if (fits) Modifier.weight(1f) else Modifier.widthIn(min = minTabWidth))
+                            .heightIn(min = CapsuleControlHeight - 4.dp)
                             .clip(RoundedCornerShape(50))
                             .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
                             .clickable { onSelect(key) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -1175,14 +1231,14 @@ internal fun PillTabBar(
                                 Icon(
                                     icon,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(if (compact) 15.dp else 18.dp),
                                     tint = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Text(
                                 label,
                                 color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1302,10 +1358,18 @@ fun hasAudioPermission(ctx: Context): Boolean {
 }
 
 @Composable
-internal fun ProfileStat(count: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.clickable { onClick() }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(count, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun ProfileStat(count: String, label: String, modifier: Modifier = Modifier, horizontal: Boolean = false, onClick: () -> Unit) {
+    if (horizontal) {
+        Row(modifier.clickable { onClick() }.padding(vertical = 4.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Text(count, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    } else {
+        Column(modifier.clickable { onClick() }.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(count, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -1395,11 +1459,14 @@ internal fun OrigChip(text: String, selected: Boolean, onClick: () -> Unit) {
         onClick = onClick, shape = RoundedCornerShape(50),
         color = if (selected) Color(0xFF3E4A63) else MaterialTheme.colorScheme.surfaceVariant
     ) {
-        Text(
-            text, Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
+        Box(Modifier.heightIn(min = CapsuleControlHeight).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

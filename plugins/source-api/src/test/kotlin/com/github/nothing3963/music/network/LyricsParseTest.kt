@@ -55,6 +55,59 @@ class LyricsParseTest {
         assertNull(parsed.lines[0].translation)
     }
 
+    @Test fun parsePublicLyricsEnabledDefaultsAndExplicitOff() {
+        // Never configured (null) → per-library defaults.
+        assertEquals(
+            setOf(PublicLyricsSource.LASTWAVE, PublicLyricsSource.KARALYR, PublicLyricsSource.LRCLIB, PublicLyricsSource.LRCMUX, PublicLyricsSource.AMLL),
+            parsePublicLyricsEnabled(null)
+        )
+        // Explicitly all-off ("") must stay empty, NOT fall back to defaults.
+        // This is the bug that kept re-enabling libraries the user turned off.
+        assertEquals(emptySet<PublicLyricsSource>(), parsePublicLyricsEnabled(""))
+        assertEquals(setOf(PublicLyricsSource.KARALYR), parsePublicLyricsEnabled("KARALYR"))
+        // Case-insensitive by id or enum name; unknown ids dropped.
+        assertEquals(setOf(PublicLyricsSource.AMLL), parsePublicLyricsEnabled("amll,NOPE"))
+    }
+
+    @Test fun formatPublicLyricsEnabledRoundTrip() {
+        assertEquals("", formatPublicLyricsEnabled(emptySet()))
+        assertEquals(
+            "LRCMUX,AMLL",
+            formatPublicLyricsEnabled(setOf(PublicLyricsSource.LRCMUX, PublicLyricsSource.AMLL))
+        )
+        val set = setOf(PublicLyricsSource.KARALYR, PublicLyricsSource.LASTWAVE)
+        assertEquals(set, parsePublicLyricsEnabled(formatPublicLyricsEnabled(set)))
+    }
+
+    @Test fun parsePublicLyricsOrderAppendsMissingLibrary() {
+        assertEquals(PublicLyricsSource.DEFAULT_ORDER, parsePublicLyricsOrder(null))
+        assertEquals(
+            listOf(PublicLyricsSource.LRCMUX, PublicLyricsSource.AMLL, PublicLyricsSource.LASTWAVE, PublicLyricsSource.KARALYR, PublicLyricsSource.LRCLIB),
+            parsePublicLyricsOrder("LRCMUX,AMLL")
+        )
+        // Duplicates in the stored value collapse.
+        assertEquals(5, parsePublicLyricsOrder("AMLL,AMLL").size)
+    }
+
+    @Test fun parseTtmlLinesAndTranslation() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+            <p begin="00:12.340" end="00:15.000"><span begin="00:12.340" end="00:13.000">Hello </span><span begin="00:13.000" end="00:15.000">world</span><span ttm:role="x-translation" begin="00:12.340" end="00:15.000">你好世界</span></p>
+            <p begin="01:05.5" end="01:08.000"><span begin="01:05.5" end="01:08.000">Second &amp; line</span></p>
+            <p begin="00:20.000"><span>   </span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val parsed = client.parseTtml(ttml)!!
+        assertEquals("AMLL", parsed.provider)
+        assertEquals(2, parsed.lines.size)
+        assertEquals(12340L, parsed.lines[0].timeMs)
+        assertEquals("Hello world", parsed.lines[0].text)
+        assertEquals("你好世界", parsed.lines[0].translation)
+        assertEquals(65500L, parsed.lines[1].timeMs)
+        assertEquals("Second & line", parsed.lines[1].text)
+        assertNull(parsed.lines[1].translation)
+    }
+
     @Test fun withTranslationsEmptyIsNoOp() {
         val parsed = ParsedLyrics("test", listOf(LyricLine(0, "a")), "")
         val merged = parsed.withTranslations(emptyList())

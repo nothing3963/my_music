@@ -71,6 +71,15 @@ interface SongDao {
     @Query("UPDATE song SET liked = :liked, modifyDate = :now WHERE id = :id")
     suspend fun setLiked(id: String, liked: Boolean, now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE song SET defaultSource = :defaultSource WHERE id = :id")
+    suspend fun setDefaultSource(id: String, defaultSource: String?)
+
+    @Query("UPDATE song SET lyricsSource = :lyricsSource WHERE id = :id")
+    suspend fun setLyricsSource(id: String, lyricsSource: String?)
+
+    @Query("UPDATE song SET lyricsOffsetMs = :lyricsOffsetMs WHERE id = :id")
+    suspend fun setLyricsOffsetMs(id: String, lyricsOffsetMs: Int)
+
     @Query("UPDATE song SET totalPlayTime = totalPlayTime + :playTime WHERE id = :id")
     suspend fun addPlayTime(id: String, playTime: Long)
 
@@ -181,11 +190,19 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_song_map WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeSong(playlistId: String, songId: String)
 
+    @Query("UPDATE playlist_song_map SET position = :position WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun updatePosition(playlistId: String, songId: String, position: Int)
+
     @Query("UPDATE playlist SET name = :name, lastUpdateTime = :now WHERE id = :id")
     suspend fun rename(id: String, name: String, now: Long = System.currentTimeMillis())
 
     @Query("UPDATE playlist SET thumbnailUrl = :url, lastUpdateTime = :now WHERE id = :id")
     suspend fun setThumbnail(id: String, url: String, now: Long = System.currentTimeMillis())
+
+    /** Detach a saved online playlist from its remote origin: it becomes a
+     *  fully local playlist that can no longer be synced. */
+    @Query("UPDATE playlist SET originSource = NULL, originId = NULL, lastUpdateTime = :now WHERE id = :id")
+    suspend fun detachOrigin(id: String, now: Long = System.currentTimeMillis())
 
     @Query("SELECT MAX(position) FROM playlist_song_map WHERE playlistId = :playlistId")
     suspend fun maxPosition(playlistId: String): Int?

@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 class QueueViewTest {
     private fun id(source: Source, raw: String): String = when (source) {
@@ -89,5 +90,50 @@ class QueueViewTest {
         assertEquals(0, view.positionOf(0))
         assertEquals(1, view.positionOf(2))
         assertEquals(-1, view.positionOf(1))
+    }
+
+    // --- Random-mode snapshot navigation (position-based) ---
+
+    @Test fun permutedViewNavigatesByPositionNotRawIndex() {
+        val view = QueueView.View(listOf(3, 0, 4, 1))
+        assertEquals(0, view.nextPositionAfter(3))
+        assertEquals(4, view.nextPositionAfter(0))
+        assertEquals(1, view.nextPositionAfter(4))
+        assertEquals(-1, view.nextPositionAfter(1))
+        assertEquals(3, view.prevPositionBefore(0))
+        assertEquals(0, view.prevPositionBefore(4))
+        assertEquals(4, view.prevPositionBefore(1))
+        assertEquals(-1, view.prevPositionBefore(3))
+        assertEquals(3, view.nextPositionAfter(2))
+        assertEquals(3, view.nextAfterPosition(-1))
+    }
+
+    @Test fun randomBatchKeepsOnlyMinimaAndCurrentFirst() {
+        val counts = mapOf("0" to 2, "1" to 0, "2" to 0, "3" to 5, "4" to 1)
+        val order = QueueView.randomBatchOrder(
+            size = 5,
+            minima = counts,
+            qualifies = { true },
+            currentIndex = 2,
+            random = Random(42)
+        )!!
+        assertEquals(2, order.first())
+        assertEquals(setOf(1, 2), order.toSet())
+        assertEquals(2, order.size)
+    }
+
+    @Test fun randomBatchIsDeterministicUnderSeed() {
+        val counts = mapOf("0" to 0, "1" to 0, "2" to 0, "3" to 0, "4" to 0)
+        val a = QueueView.randomBatchOrder(5, counts, { true }, 0, Random(7))
+        val b = QueueView.randomBatchOrder(5, counts, { true }, 0, Random(7))
+        assertEquals(a, b)
+        assertEquals(0, a!!.first())
+        assertEquals(setOf(0, 1, 2, 3, 4), a.toSet())
+    }
+
+    @Test fun randomBatchNullWhenNothingEligibleOrCurrentMissing() {
+        assertEquals(null, QueueView.randomBatchOrder(0, emptyMap(), { true }, 0, Random(1)))
+        assertEquals(null, QueueView.randomBatchOrder(3, emptyMap(), { false }, 1, Random(1)))
+        assertEquals(null, QueueView.randomBatchOrder(3, emptyMap(), { it != 2 }, 2, Random(1)))
     }
 }

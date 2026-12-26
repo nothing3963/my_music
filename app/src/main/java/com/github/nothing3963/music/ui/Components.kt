@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.ExpandMore
@@ -98,8 +99,12 @@ import com.github.nothing3963.music.constants.Settings
 import com.github.nothing3963.music.models.PlaylistInfo
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
+import com.github.nothing3963.music.network.ALL_SOURCES
+import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
+import androidx.compose.material3.Text
 import androidx.media3.common.Player
 import com.github.nothing3963.music.playback.MediaItemFactory
+import com.github.nothing3963.music.playback.MusicService
 import com.github.nothing3963.music.playback.QueueView
 import com.github.nothing3963.music.playback.StreamPrefetcher
 import com.github.nothing3963.music.playback.StreamResolver
@@ -111,6 +116,7 @@ import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.vm.addArtistToBlacklist
 import com.github.nothing3963.music.vm.addToPlaylist
 import com.github.nothing3963.music.vm.createPlaylist
+import com.github.nothing3963.music.vm.detachPlaylistOrigin
 import com.github.nothing3963.music.vm.download
 import com.github.nothing3963.music.vm.downloadAll
 import com.github.nothing3963.music.vm.hasValidLocalFile
@@ -119,6 +125,8 @@ import com.github.nothing3963.music.vm.refreshSongInfo
 import com.github.nothing3963.music.vm.removeFromLibrary
 import com.github.nothing3963.music.vm.saveAsPlaylist
 import com.github.nothing3963.music.vm.saveSongs
+import com.github.nothing3963.music.vm.setPlaylistDefaultSource
+import com.github.nothing3963.music.vm.setSongDefaultSource
 import com.github.nothing3963.music.vm.syncPlaylist
 import com.github.nothing3963.music.vm.toggleLike
 import kotlinx.coroutines.CancellableContinuation
@@ -414,6 +422,7 @@ fun OrigSongRow(
                 )
             }
         }
+
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.menu)) }
             SongMenuDropdown(
@@ -523,6 +532,8 @@ internal fun SongMenuDropdown(
     onShowInfo: (() -> Unit)? = null,
     onDeleteLocal: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    /** Called with the picked source (null = 自动) after the 音源 submenu selection. */
+    onPickDefaultSource: ((Source?) -> Unit)? = null,
     onShowGenericInfo: () -> Unit = {},
     showPlayMenuItem: Boolean = false,
     onPlayNow: (() -> Unit)? = null
@@ -540,6 +551,19 @@ internal fun SongMenuDropdown(
     val noDownloadOption by produceState(false, expanded, item) {
         value = expanded && (vm.hasValidLocalFile(item) || vm.isDownloaded(item))
     }
+    // Default-source picker shown under "歌曲信息": "音源: 自动/酷我/网易/...".
+    // Null = menu closed; otherwise the picked source (null value inside the
+    // holder means "auto" is selected). The submenu lists the sources merged
+    // into this song's library row (falling back to the current item source).
+    var sourceSubmenu by remember(item) { mutableStateOf<Pair<Source?, Boolean>?>(null) }
+    val defaultSourceOneStr = stringResource(R.string.default_source_set_one)
+    val autoSourceStr = stringResource(R.string.default_source_auto)
+    val currentDefaultSource = likedSong?.defaultSource?.let { Source.fromStoredId(it) }
+    val mergedSources: List<Source> = likedSong?.let { row ->
+        (StreamResolver.candidateOrder + listOf(Source.LOCAL)).distinct()
+            .filter { it == Source.LOCAL || StreamResolver.isSourceLoaded(it) }
+            .filter { it.name in com.github.nothing3963.music.db.parseSourceIds(row.sourceIds) }
+    } ?: listOf(item.source).filter { it == Source.LOCAL || StreamResolver.isSourceLoaded(it) }
     val downloadConfirmer = rememberDownloadConfirmer()
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (showPlayMenuItem && onPlayNow != null) {
@@ -633,7 +657,55 @@ internal fun SongMenuDropdown(
             onDismiss()
             if (onShowInfo != null) onShowInfo.invoke() else onShowGenericInfo()
         })
-
+        // 音源 picker: below "歌曲信息". Tapping opens a submenu listing 自动 +
+        // every merged source of this song; picking one saves it as the song's
+        // default source (播放顺序: 本地 -> 默认音源 -> 候补).
+        Box {
+            val shownSource = currentDefaultSource?.let {
+                if (it == Source.LOCAL) stringResource(R.string.src_local) else sourceLabel(it)
+            } ?: autoSourceStr
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.song_source_label, shownSource)) },
+                onClick = { sourceSubmenu = currentDefaultSource to true },
+                trailingIcon = { Icon(Icons.Filled.KeyboardArrowRight, null) }
+            )
+            val sub = sourceSubmenu
+            DropdownMenu(
+                expanded = sub != null,
+                onDismissRequest = { sourceSubmenu = null },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                DropdownMenuItem(text = { Text(autoSourceStr) }, onClick = {
+                    sourceSubmenu = null
+                    if (onPickDefaultSource != null) {
+                        onPickDefaultSource(null)
+                        onDismiss()
+                    } else {
+                        scope.launch(Dispatchers.IO) {
+                            vm.setSongDefaultSource(com.github.nothing3963.music.db.dbKeyOf(item), null)
+                            withContext(Dispatchers.Main) { onToast(defaultSourceOneStr) }
+                        }
+                        onDismiss()
+                    }
+                }, leadingIcon = { if (currentDefaultSource == null) Icon(Icons.Filled.Check, null) })
+                mergedSources.forEach { src ->
+                    val label = if (src == Source.LOCAL) stringResource(R.string.src_local) else sourceLabel(src)
+                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                        sourceSubmenu = null
+                        if (onPickDefaultSource != null) {
+                            onPickDefaultSource(src)
+                            onDismiss()
+                        } else {
+                            scope.launch(Dispatchers.IO) {
+                                vm.setSongDefaultSource(com.github.nothing3963.music.db.dbKeyOf(item), src)
+                                withContext(Dispatchers.Main) { onToast(defaultSourceOneStr) }
+                            }
+                            onDismiss()
+                        }
+                    }, leadingIcon = { if (currentDefaultSource == src) Icon(Icons.Filled.Check, null) })
+                }
+            }
+        }
         if (onDeleteLocal != null) {
             DropdownMenuItem(text = { Text(stringResource(R.string.delete_song_title)) }, onClick = {
                 onDismiss()
@@ -738,9 +810,10 @@ fun SaveToPlaylistDialog(vm: AppViewModel, items: List<SongItem>, onDismiss: () 
 
 /** Overflow actions for a whole song list: add-all-to-queue / save-as-local-playlist. */
 @Composable
-fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, overflowExtraAtBottom: Boolean = false, showRefreshAll: Boolean = false, onPlayAll: ((List<SongItem>) -> Unit)? = null, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false, onLoadMore: (() -> Unit)? = null, loadingMore: Boolean = false) {
+fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, overflowExtraAtBottom: Boolean = false, showRefreshAll: Boolean = false, onPlayAll: ((List<SongItem>) -> Unit)? = null, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false, onLoadMore: (() -> Unit)? = null, loadingMore: Boolean = false, detachPlaylistId: String? = null, playlistDefaultSourceId: String? = null) {
     var menu by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var showBulkDefaultSource by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     /** Batch actions use the full list: when the screen is paginated, fetch all pages first. */
     suspend fun allItems(): List<SongItem> = onExpandAll?.invoke()?.takeIf { it.isNotEmpty() } ?: items
@@ -753,7 +826,9 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
     val toastSyncDoneFmt = stringResource(R.string.sync_playlist_done_fmt)
     val toastSyncUpToDate = stringResource(R.string.sync_playlist_up_to_date)
     val toastSyncFailed = stringResource(R.string.sync_playlist_failed)
+    val toastDetached = stringResource(R.string.detach_playlist_origin_done)
     val toastRefreshedAllFmt = stringResource(R.string.refreshed_all_fmt)
+    val toastBulkDefaultSourceFmt = stringResource(R.string.default_source_set_fmt)
     Box {
         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.list_actions)) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -835,6 +910,21 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
                     }
                 })
             }
+            if (detachPlaylistId != null) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.detach_playlist_origin)) }, onClick = {
+                    menu = false
+                    scope.launch(Dispatchers.IO) {
+                        vm.detachPlaylistOrigin(detachPlaylistId)
+                        withContext(Dispatchers.Main) { toast = toastDetached }
+                    }
+                })
+            }
+            if (playlistDefaultSourceId != null) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.set_all_default_source)) }, onClick = {
+                    menu = false
+                    showBulkDefaultSource = true
+                })
+            }
             if (overflowExtra != null && overflowExtraAtBottom) {
                 DropdownMenuItem(text = { Text(stringResource(overflowExtraLabelRes)) }, onClick = {
                     menu = false
@@ -868,6 +958,45 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
             }
         }
     }
+    if (showBulkDefaultSource) {
+        val playlistId = playlistDefaultSourceId
+        if (playlistId != null) {
+            val bulkSources = (StreamResolver.candidateOrder + DEFAULT_CANDIDATE_ORDER + ALL_SOURCES).distinct()
+                .filter { it != Source.LOCAL && StreamResolver.isSourceLoaded(it) }
+            val dlgAdaptive = LocalWindowAdaptive.current
+            AlertDialog(
+                onDismissRequest = { showBulkDefaultSource = false },
+                title = { Text(stringResource(R.string.set_all_default_source)) },
+                text = {
+                    Column(
+                        Modifier
+                            .heightIn(max = if (dlgAdaptive.lowHeight) 260.dp else 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        bulkSources.forEach { src ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    showBulkDefaultSource = false
+                                    scope.launch(Dispatchers.IO) {
+                                        val ok = vm.setPlaylistDefaultSource(playlistId, src)
+                                        withContext(Dispatchers.Main) {
+                                            toast = toastBulkDefaultSourceFmt.format(ok)
+                                        }
+                                    }
+                                }.padding(horizontal = 4.dp, vertical = if (dlgAdaptive.lowHeight) 6.dp else 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(sourceLabel(src), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showBulkDefaultSource = false }) { Text(stringResource(R.string.cancel)) } }
+            )
+        } else {
+            showBulkDefaultSource = false
+        }
+    }
     toast?.let { msg ->
         LaunchedEffect(msg) { delay(2000); toast = null }
         Box(Modifier.fillMaxWidth().padding(8.dp)) { Text(msg, style = MaterialTheme.typography.labelMedium) }
@@ -876,7 +1005,7 @@ fun ListActionsMenu(items: List<SongItem>, title: String, vm: AppViewModel, cont
 
 /** Play-all pill plus overflow menu (add to queue / save as playlist). */
 @Composable
-fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, filterActive: Boolean = false, onToggleFilter: (() -> Unit)? = null, onPlayAll: ((List<SongItem>) -> Unit)? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false, onLoadMore: (() -> Unit)? = null, loadingMore: Boolean = false) {
+fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, controller: MediaController?, hideDownload: Boolean = false, overflowExtra: (() -> Unit)? = null, overflowExtraLabelRes: Int = R.string.add_artist_blacklist, origin: Pair<Source, String>? = null, hideSaveAsLocal: Boolean = false, syncPlaylistId: String? = null, coverUrl: String? = null, filterActive: Boolean = false, onToggleFilter: (() -> Unit)? = null, onPlayAll: ((List<SongItem>) -> Unit)? = null, onExpandAll: (suspend () -> List<SongItem>)? = null, onFetchAll: (() -> Unit)? = null, fetchingAll: Boolean = false, onLoadMore: (() -> Unit)? = null, loadingMore: Boolean = false, detachPlaylistId: String? = null, playlistDefaultSourceId: String? = null) {
     val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // "Fetch all" always lives in the "..." menu now. "Load more" stays
@@ -933,7 +1062,9 @@ fun ListActionRow(items: List<SongItem>, title: String, vm: AppViewModel, contro
             onFetchAll = onFetchAll,
             fetchingAll = fetchingAll,
             onLoadMore = if (showLoadMoreInRow) null else onLoadMore,
-            loadingMore = loadingMore
+            loadingMore = loadingMore,
+            detachPlaylistId = detachPlaylistId,
+            playlistDefaultSourceId = playlistDefaultSourceId
         )
     }
     }
@@ -1414,6 +1545,10 @@ internal fun queueSongKeys(controller: MediaController): Set<String> =
     }.toSet()
 
 internal fun seekToVisibleIndex(c: MediaController, direction: Int) {
+    if (StreamResolver.randomMode.value) {
+        MusicService.instance?.seekInRandom(direction)
+        return
+    }
     val mediaIds = (0 until c.mediaItemCount).map { c.getMediaItemAt(it)?.mediaId ?: "" }
     val view = QueueView.build(mediaIds, StreamResolver.globalEnabled, c.currentMediaItemIndex)
     val cur = c.currentMediaItemIndex

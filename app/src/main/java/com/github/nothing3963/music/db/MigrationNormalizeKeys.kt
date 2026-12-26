@@ -507,3 +507,18 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
 val MIGRATION_9_10 = object : Migration(9, 10) {
     override fun migrate(db: SupportSQLiteDatabase) = rekeyAllTables(db)
 }
+
+/** v10 -> v11: nullable per-song default playback source (Source.name). */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE song ADD COLUMN defaultSource TEXT")
+    }
+}
+
+/** v11 -> v12: per-song lyrics provider and lyrics offset (moved out of global prefs). */
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE song ADD COLUMN lyricsSource TEXT")
+        db.execSQL("ALTER TABLE song ADD COLUMN lyricsOffsetMs INTEGER NOT NULL DEFAULT 0")
+    }
+}

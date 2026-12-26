@@ -27,7 +27,7 @@ import com.github.nothing3963.music.db.entities.SourceSong
         PlaylistSongMap::class, RelatedSongMap::class, DownloadedSong::class, SearchHistory::class,
         SourceSong::class
     ],
-    version = 10,
+    version = 12,
     exportSchema = false
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -43,7 +43,7 @@ abstract class MusicDatabase : RoomDatabase() {
     abstract fun sourceSongDao(): SourceSongDao
 
     companion object {
-        const val DB_VERSION = 10
+        const val DB_VERSION = 12
         const val DB_NAME = "song.db"
 
         @Volatile private var instance: MusicDatabase? = null
@@ -62,7 +62,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "song.db"
-                ).addMigrations(MIGRATION_1_2, migration2to3(context), MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).fallbackToDestructiveMigration().build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, migration2to3(context), MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12).fallbackToDestructiveMigration().build().also { instance = it }
             }
     }
 }

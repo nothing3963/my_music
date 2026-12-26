@@ -94,6 +94,7 @@ import com.github.nothing3963.music.vm.localFileMeta
 import com.github.nothing3963.music.vm.localSongs
 import com.github.nothing3963.music.vm.renamePlaylist
 import com.github.nothing3963.music.vm.saveSongs
+import com.github.nothing3963.music.vm.detachPlaylistOrigin
 import com.github.nothing3963.music.vm.syncPlaylist
 import com.github.nothing3963.music.vm.withArtistNames
 import kotlinx.coroutines.Dispatchers
@@ -423,6 +424,7 @@ fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean
     val syncDoneFmt = stringResource(R.string.sync_playlist_done_fmt)
     val syncUpToDate = stringResource(R.string.sync_playlist_up_to_date)
     val syncFailed = stringResource(R.string.sync_playlist_failed)
+    val detachedDone = stringResource(R.string.detach_playlist_origin_done)
     var sortField by remember { mutableStateOf(LibrarySortField.DATE) }
     var dateAscending by remember { mutableStateOf(false) }
     var nameAscending by remember { mutableStateOf(true) }
@@ -601,6 +603,17 @@ fun PlaylistsScreen(vm: AppViewModel, onOpen: (Route) -> Unit, embedded: Boolean
                                                         },
                                                         Toast.LENGTH_SHORT
                                                     ).show()
+                                                }
+                                            }
+                                        })
+                                    }
+                                    if (!p.originSource.isNullOrBlank() && !p.originId.isNullOrBlank()) {
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.detach_playlist_origin)) }, onClick = {
+                                            menu = false
+                                            scope.launch(Dispatchers.IO) {
+                                                vm.detachPlaylistOrigin(p.id)
+                                                withContext(Dispatchers.Main) {
+                                                    Toast.makeText(ctx, detachedDone, Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         })

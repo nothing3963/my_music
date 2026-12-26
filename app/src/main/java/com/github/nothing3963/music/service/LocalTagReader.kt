@@ -141,4 +141,123 @@ class LocalTagReader(private val context: Context) {
             }
         }
     }
+
+    /**
+     * Embedded lyrics of a local audio file: the ID3v2 USLT frame or a
+     * same-name .lrc sidecar next to the file. [uriOrPath] may be a file
+     * path, a content:// Uri string, or a bare MediaStore id. Returns the
+     * raw LRC text, or null when neither source has lyrics. Blocking file
+     * IO — call from a background dispatcher.
+     */
+    fun readEmbeddedLyrics(uriOrPath: String): String? {
+        val path = resolvePath(uriOrPath) ?: return null
+        val f = File(path)
+        if (!f.isFile) return null
+        embeddedRawLyrics(f)?.let { return it }
+        // Same-name .lrc sidecar ("title.lrc" next to the audio file).
+        return runCatching {
+            val base = f.name.substringBeforeLast('.', f.name)
+            val sidecar = File(f.parentFile, "$base.lrc")
+            if (sidecar.isFile) sidecar.readText(Charsets.UTF_8).takeIf { it.isNotBlank() } else null
+        }.getOrNull()
+    }
+
+    private fun resolvePath(input: String): String? {
+        val s = input.trim()
+        if (s.isBlank()) return null
+        val looksLikePath = s.contains('/') || s.contains('\\')
+        if ((looksLikePath && !s.contains("://")) || s.startsWith("file://")) {
+            val p = when {
+                s.startsWith("file://") -> runCatching { Uri.parse(s).path }.getOrNull()
+                else -> s
+            }
+            return p?.replace("%20", " ")?.takeIf { it.isNotBlank() }
+        }
+        // content:// (or a bare MediaStore id): ask the resolver for DATA.
+        val uri = runCatching {
+            if (s.contains("://")) Uri.parse(s) else Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, s)
+        }.getOrNull() ?: return null
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+    }
+
+    /** Minimal ID3v2 (v2.3/v2.4) reader for the USLT frame only. */
+    private fun embeddedRawLyrics(f: File): String? = runCatching {
+        f.inputStream().use { raw ->
+            val head = ByteArray(10)
+            if (raw.read(head) < 10 || head[0].toInt() != 0x49 || head[1].toInt() != 0x33) return@runCatching null
+            val major = head[3].toInt() and 0xFF
+            val size = synchsafe(head, 6)
+            var remaining = size
+            val flags = head[5].toInt() and 0xFF
+            if (flags and 0x40 != 0) {
+                // Extended header: v2.3 uses a fixed 6-byte size field,
+                // v2.4 a synchsafe size. USLT is rarely behind one, but
+                // skipping keeps the frame walk aligned.
+                val ext = ByteArray(6)
+                if (raw.read(ext) < 6) return@runCatching null
+                if (major >= 4) {
+                    val skip = synchsafe(ext, 0) - 6
+                    if (skip > 0) raw.skip(skip.toLong())
+                }
+                remaining -= 6
+            }
+            while (remaining > 10) {
+                val fh = ByteArray(10)
+                val n = raw.read(fh)
+                if (n < 10) break
+                val id = String(fh, 0, 4, Charsets.US_ASCII)
+                if (id.isBlank() || id[0] == '\u0000') break
+                val fsize = if (major >= 4) synchsafe(fh, 4) else be32(fh, 4)
+                if (fsize < 0 || fsize > 16 * 1024 * 1024) break
+                val body = ByteArray(fsize)
+                var got = 0
+                while (got < fsize) {
+                    val r = raw.read(body, got, fsize - got)
+                    if (r < 0) break
+                    got += r
+                }
+                if (id == "USLT") {
+                    return@runCatching decodeUslt(body)
+                }
+                remaining -= 10 + fsize
+            }
+            null
+        }
+    }.getOrNull()
+
+    private fun decodeUslt(body: ByteArray): String? {
+        if (body.isEmpty()) return null
+        val enc = body[0].toInt() and 0xFF
+        val charset = when (enc) {
+            0 -> Charsets.ISO_8859_1
+            1 -> Charsets.UTF_16
+            2 -> Charsets.UTF_16BE
+            else -> Charsets.UTF_8
+        }
+        // Language (3 bytes) then descriptor (null-terminated), then text.
+        var i = 4
+        val doubleTerminator = enc == 1 || enc == 2
+        while (i < body.size) {
+            if (doubleTerminator) {
+                if (i + 1 < body.size && body[i] == 0.toByte() && body[i + 1] == 0.toByte()) { i += 2; break }
+                i += 2
+            } else {
+                if (body[i] == 0.toByte()) { i += 1; break }
+                i += 1
+            }
+        }
+        if (i >= body.size) return null
+        return String(body, i, body.size - i, charset).trim().takeIf { it.isNotBlank() }
+    }
+
+    private fun synchsafe(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0x7F) shl 21) or ((b[off + 1].toInt() and 0x7F) shl 14) or
+            ((b[off + 2].toInt() and 0x7F) shl 7) or (b[off + 3].toInt() and 0x7F)
+
+    private fun be32(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0xFF) shl 24) or ((b[off + 1].toInt() and 0xFF) shl 16) or
+            ((b[off + 2].toInt() and 0xFF) shl 8) or (b[off + 3].toInt() and 0xFF)
 }

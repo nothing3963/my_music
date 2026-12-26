@@ -26,10 +26,11 @@ class LibraryRepairPlannerTest {
         albumArtist: String? = null,
         thumbnail: String? = null,
         year: Int = 0,
+        lyricsSource: String? = null,
     ) = Song(
         id = id, title = title, duration = duration,
         albumId = albumId, albumName = albumName, albumArtist = albumArtist,
-        thumbnailUrl = thumbnail, releaseYear = year,
+        thumbnailUrl = thumbnail, releaseYear = year, lyricsSource = lyricsSource,
     )
 
     @Test fun missingRelationsAreRebuiltFromSourceMetadata() {
@@ -282,6 +283,27 @@ class LibraryRepairPlannerTest {
         assertTrue(result.albums.none { it.artist?.contains('&') == true })
         // The song's stored album artist is normalised to the single name too.
         assertEquals("周杰伦", result.songs.single().albumArtist)
+    }
+
+    @Test fun rebuildClearsLyricsSourcePicks() {
+        val picked = song("song-a", duration = 1000L, lyricsSource = "KUGOU")
+        val auto = song("song-b", duration = 1000L)
+        val blank = song("song-c", duration = 1000L, lyricsSource = "  ")
+        val result = planLibraryRepair(
+            songs = listOf(picked, auto, blank),
+            artists = emptyList(),
+            albums = emptyList(),
+            sourceSongs = emptyList(),
+            songArtistMaps = emptyList(),
+            songAlbumMaps = emptyList(),
+            now = 1000L,
+        )
+        val byId = result.songs.associateBy { it.id }
+        assertNull(byId["song-a"]?.lyricsSource)
+        assertNull(byId["song-b"]?.lyricsSource)
+        assertNull(byId["song-c"]?.lyricsSource)
+        // The blank-pick row changed too (" " -> null); the already-auto row did not.
+        assertEquals(2, result.summary.songsUpdated)
     }
 
     private fun jayId(): String = artistKey("周杰伦")

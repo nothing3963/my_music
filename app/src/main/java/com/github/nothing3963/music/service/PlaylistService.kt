@@ -98,8 +98,30 @@ class PlaylistService(
         if (newName.isNotBlank()) db.playlistDao().rename(playlistId, newName.trim())
     }
 
+    /**
+     * Converts a saved online playlist into a fully local one by clearing
+     * its remote origin. The songs and membership stay untouched; syncing
+     * afterwards is impossible because [syncPlaylist] requires an origin.
+     * Already-local playlists are left alone.
+     */
+    suspend fun detachPlaylistOrigin(playlistId: String) = withContext(Dispatchers.IO) {
+        val pl = db.playlistDao().getById(playlistId) ?: return@withContext
+        if (pl.originSource == null && pl.originId == null) return@withContext
+        db.playlistDao().detachOrigin(playlistId)
+    }
+
     suspend fun removeSongFromPlaylist(playlistId: String, item: SongItem) = withContext(Dispatchers.IO) {
         db.playlistDao().removeSong(playlistId, dbKeyOf(item))
+    }
+
+    /**
+     * Rewrites membership positions from the full ordered song-key list
+     * (0..n-1). One entry per unified song, so keys are unique here.
+     */
+    suspend fun reorderPlaylist(playlistId: String, orderedSongIds: List<String>) = withContext(Dispatchers.IO) {
+        orderedSongIds.forEachIndexed { index, songId ->
+            db.playlistDao().updatePosition(playlistId, songId, index)
+        }
     }
 
     suspend fun createPlaylist(

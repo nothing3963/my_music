@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,6 +81,7 @@ import com.github.nothing3963.music.network.parseSourceSet
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.vm.hotWords
+import com.github.nothing3963.music.vm.isSourceLoaded
 import com.github.nothing3963.music.vm.recommendedPlaylists
 import com.github.nothing3963.music.vm.recordSearchHistory
 import com.github.nothing3963.music.vm.searchAlbums
@@ -115,15 +117,24 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
     val sourceTag = currentSourceTag()
     val effectiveSearchLabels = remember(searchEnabledList, candOrderRaw, sourceTag) {
         // Search source menu follows the playback-candidate priority order.
-        val eff = searchEnabledList.ifEmpty { ALL_SOURCES.toSet() }
+        // Disabled/unloaded sources are never switch targets; no fallback to
+        // ALL_SOURCES (an empty set just hides the picker).
         parseSourceOrder(candOrderRaw)
-            .filter { it in eff }
+            .filter { it in searchEnabledList && vm.isSourceLoaded(it) }
             .map { s -> s.storedId to sourceLabelFor(s, sourceTag) }
     }
     LaunchedEffect(source, searchEnabledList) {
-        val eff = searchEnabledList.ifEmpty { ALL_SOURCES.toSet() }
+        val eff = searchEnabledList.filter { vm.isSourceLoaded(it) }
+        val enabled = searchEnabledList
         val cur = runCatching { Source.valueOf(source) }.getOrDefault(Source.KUWO)
-        if (cur !in eff) source = if (Source.KUWO in eff) "KUWO" else eff.first().name
+        if (cur !in enabled) {
+            source = when {
+                Source.KUWO in eff -> "KUWO"
+                eff.isNotEmpty() -> eff.first().name
+                enabled.isNotEmpty() -> enabled.first().name
+                else -> source
+            }
+        }
     }
     // Selected sub-tab lives in MainScreen's PageSelectionMemory so it
     // survives leaving/re-entering this page; local state is the fallback.
@@ -432,18 +443,18 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                             }
                         )
                     }
-                    // Short landscape windows: history/suggestion rows key off
-                    // the 48dp IconButton, so tighten row padding under 500dp
-                    // height instead of letting each row eat ~76dp.
+                    // Tighter rows so history lists stay scannable: smaller
+                    // text + less vertical padding than the default song rows.
                     val compactRows = adaptive.lowHeight
-                    val rowPadV = if (compactRows) 4.dp else 14.dp
+                    val rowPadV = if (compactRows) 2.dp else 6.dp
+                    val rowTextStyle = MaterialTheme.typography.bodyMedium
                     if (query.isNotBlank() && suggestions.isNotEmpty()) {
                         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                             items(suggestions) { s ->
                                 Row(Modifier.fillMaxWidth().clickable { query = s; submitted = s; doSearch(s, true) }.padding(horizontal = 20.dp, vertical = rowPadV), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(Modifier.width(12.dp))
-                                    Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(s, style = rowTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -454,11 +465,11 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                                     Modifier.fillMaxWidth().clickable { query = h.query; submitted = h.query; doSearch(h.query, true) }.padding(horizontal = 20.dp, vertical = rowPadV),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(h.query, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    IconButton(onClick = { scope.launch(Dispatchers.IO) { vm.db.miscDao().deleteSearchHistory(h.query) } }) {
-                                        Icon(Icons.Filled.Close, stringResource(R.string.delete), Modifier.size(20.dp))
+                                    Text(h.query, Modifier.weight(1f), style = rowTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    IconButton(modifier = Modifier.size(32.dp), onClick = { scope.launch(Dispatchers.IO) { vm.db.miscDao().deleteSearchHistory(h.query) } }) {
+                                        Icon(Icons.Filled.Close, stringResource(R.string.delete), Modifier.size(16.dp))
                                     }
-                                    Icon(Icons.Filled.ArrowOutward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Filled.ArrowOutward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             if (dedupedHistory.isNotEmpty()) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
@@ -470,7 +481,9 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                             ) {
                                 hotWords.take(24).forEach { w ->
                                     Surface(onClick = { query = w; submitted = w; doSearch(w, true) }, shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                        Text(w, Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                                        Box(Modifier.heightIn(min = CapsuleControlHeight).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                                            Text(w)
+                                        }
                                     }
                                 }
                             }
@@ -500,9 +513,11 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                             selectedKey = typeTab.toString(),
                             modifier = Modifier.weight(1f)
                         ) { key -> typeTab = key.toInt() }
-                        SourcePicker(source, effectiveSearchLabels, showSourceName = false, compact = true) { v ->
-                            source = v
-                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.SearchSource, v) }
+                        if (effectiveSearchLabels.isNotEmpty()) {
+                            SourcePicker(source, effectiveSearchLabels, showSourceName = false, compact = true) { v ->
+                                source = v
+                                scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.SearchSource, v) }
+                            }
                         }
                     }
                     resultsContent(Modifier.weight(1f), searchCols, true)
@@ -569,9 +584,11 @@ fun SearchScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onPlayList: (List<So
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(stringResource(R.string.switch_source), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        SourcePicker(source, effectiveSearchLabels, showSourceName = true, compact = true) { v ->
-                            source = v
-                            scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.SearchSource, v) }
+                        if (effectiveSearchLabels.isNotEmpty()) {
+                            SourcePicker(source, effectiveSearchLabels, showSourceName = true, compact = true) { v ->
+                                source = v
+                                scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.SearchSource, v) }
+                            }
                         }
                     }
                 }

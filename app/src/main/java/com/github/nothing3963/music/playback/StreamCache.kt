@@ -114,6 +114,20 @@ object StreamPrefetcher {
 
     /** Prefetches the next playable queue items after the current one, skipping parked (source-off) songs. */
     fun prefetchNext(player: Player, depth: Int = DEFAULT_DEPTH) {
+        // Random mode follows the invisible snapshot's order (not raw
+        // playlist indices); off it, walk the timeline skipping parked songs.
+        if (StreamResolver.randomMode.value) {
+            val view = StreamResolver.queueView.value
+            val pos = view.positionOf(player.currentMediaItemIndex)
+            val picked = mutableListOf<MediaItem>()
+            var p = pos + 1
+            while (p < view.visibleIndices.size && picked.size < depth) {
+                player.getMediaItemAt(view.visibleIndices[p])?.let { picked.add(it) }
+                p++
+            }
+            if (picked.isNotEmpty()) prefetchMedia(picked)
+            return
+        }
         val picked = mutableListOf<MediaItem>()
         var idx = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
         while (idx < player.mediaItemCount && picked.size < depth) {

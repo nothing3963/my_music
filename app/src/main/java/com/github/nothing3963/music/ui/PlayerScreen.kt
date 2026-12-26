@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,7 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
@@ -46,12 +47,14 @@ import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -73,6 +76,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -113,25 +117,32 @@ import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.ParsedLyrics
 import com.github.nothing3963.music.network.LYRICS_CAPABLE_SOURCES
-import com.github.nothing3963.music.service.parseLyricsSourceOverrides
-import com.github.nothing3963.music.service.formatLyricsSourceOverrides
+import com.github.nothing3963.music.network.PublicLyricsSource
+import com.github.nothing3963.music.network.formatPublicLyrics
+import com.github.nothing3963.music.network.parsePublicLyricsEnabled
+import com.github.nothing3963.music.network.parsePublicLyricsOrder
+import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
 import com.github.nothing3963.music.playback.EqualizerManager
 import com.github.nothing3963.music.playback.MusicService
+import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
 import com.github.nothing3963.music.vm.download
-import com.github.nothing3963.music.vm.fetchLyrics
+import com.github.nothing3963.music.vm.loadLyrics
 import com.github.nothing3963.music.vm.hasValidLocalFile
 import com.github.nothing3963.music.vm.isDownloaded
 import com.github.nothing3963.music.vm.saveSongs
 import com.github.nothing3963.music.vm.removeFromLibrary
 import com.github.nothing3963.music.vm.toggleLike
+import com.github.nothing3963.music.vm.invalidateLyrics
+import com.github.nothing3963.music.vm.setLyricsSource
+import com.github.nothing3963.music.vm.setLyricsOffset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -210,6 +221,11 @@ private fun CoverDragBox(
  * around it, plus the translation when enabled. Blank (but height-reserved)
  * while loading, or when the track has no lyrics, so the layout never
  * jumps when the lyric arrives or the line changes.
+ *
+ * Landscape two-pane passes [fillAvailableHeight]: the strip then takes
+ * the whole blank above the transport controls, centers the text block
+ * in it, and shows extra previous/next lines as the blank grows (the
+ * caller weights the strip into the leftover height).
  */
 @Composable
 private fun CurrentLyricStrip(
@@ -219,61 +235,95 @@ private fun CurrentLyricStrip(
     position: Long,
     textAlign: TextAlign,
     showTranslation: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    fillAvailableHeight: Boolean = false
 ) {
     val curIdx = lyrics?.lineIndexAt(position).let { if (it != null && it >= 0) it else 0 }
     val line = lyrics?.lines?.getOrNull(curIdx)
-    val prevLine = lyrics?.lines?.getOrNull(curIdx - 1)
-    val nextLine = lyrics?.lines?.getOrNull(curIdx + 1)
     val horizontal = when (textAlign) {
         TextAlign.End -> Alignment.End
         TextAlign.Start -> Alignment.Start
         else -> Alignment.CenterHorizontally
     }
     val lyricsLabel = stringResource(R.string.view_lyrics)
-    Column(
+    BoxWithConstraints(
         modifier.clickable { onClick() }
             .semantics { contentDescription = lyricsLabel },
-        horizontalAlignment = horizontal,
-        verticalArrangement = Arrangement.Center
+        // Center the text block in the allocated height (portrait's
+        // reserved strip, landscape's weighted blank) even when the
+        // block itself is shorter than the box.
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            prevLine?.text.orEmpty(),
-            textAlign = textAlign,
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            line?.text.orEmpty().ifBlank { if (loading) "…" else " " },
-            textAlign = textAlign,
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 2, overflow = TextOverflow.Ellipsis
-        )
-        if (showTranslation) {
+        // Context lines that fit the blank: one previous/next pair by
+        // default; landscape adds a pair per ~44dp of extra height
+        // (two bodyMedium lines + spacers), capped at four pairs.
+        val contextPairs = if (fillAvailableHeight && maxHeight.value.isFinite()) {
+            val baseDp = 52.dp + if (showTranslation) 18.dp else 0.dp
+            val extraPairs = ((maxHeight - baseDp).value.coerceAtLeast(0f) / 44f)
+                .toInt().coerceIn(0, 3)
+            1 + extraPairs
+        } else 1
+        Column(
+            Modifier.then(if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier),
+            horizontalAlignment = horizontal,
+            verticalArrangement = Arrangement.Center
+        ) {
+            for (dist in contextPairs downTo 1) {
+                Text(
+                    lyrics?.lines?.getOrNull(curIdx - dist)?.text.orEmpty(),
+                    textAlign = textAlign,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                        alpha = when (dist) {
+                            1 -> 0.55f
+                            2 -> 0.42f
+                            3 -> 0.32f
+                            else -> 0.24f
+                        }
+                    ),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+            }
             Text(
-                line?.translation.orEmpty().ifBlank { " " },
+                line?.text.orEmpty().ifBlank { if (loading) "…" else " " },
                 textAlign = textAlign,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
             )
+            if (showTranslation) {
+                Text(
+                    line?.translation.orEmpty().ifBlank { " " },
+                    textAlign = textAlign,
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            for (dist in 1..contextPairs) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    lyrics?.lines?.getOrNull(curIdx + dist)?.text.orEmpty(),
+                    textAlign = textAlign,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                        alpha = when (dist) {
+                            1 -> 0.55f
+                            2 -> 0.42f
+                            3 -> 0.32f
+                            else -> 0.24f
+                        }
+                    ),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            nextLine?.text.orEmpty(),
-            textAlign = textAlign,
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -406,7 +456,62 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     val title = item?.mediaMetadata?.title?.toString() ?: ""
     val artist = item?.mediaMetadata?.artist?.toString() ?: ""
     val artwork = item?.mediaMetadata?.artworkUri?.toString()
-    val position = if (tick >= 0) c.currentPosition else 0L
+    val tickPosition = if (tick >= 0) c.currentPosition else 0L
+    // The parent's 500ms tick quantizes position to up to 0.5s late, so the
+    // rolling lyric (and the seek slider) lagged the instant the position
+    // jumped — most importantly the auto-resume seek to the persisted
+    // position on cold start, which showed the opening line for up to half
+    // a second before correcting. Sample the controller at 100ms while
+    // playing as the steady-state fallback, and refresh the instant the
+    // position jumps via a Player.Listener (seeks, media-item transitions,
+    // play/pause transitions), mirroring the mini bar's sampling in
+    // MainScreen. seekTo() applies synchronously on the controller, so the
+    // user-initiated scrub path already lands immediately.
+    var livePosition by remember(item?.mediaId, controller) { mutableLongStateOf(tickPosition) }
+    DisposableEffect(controller, item?.mediaId) {
+        val ctrl = controller
+        if (ctrl == null) {
+            onDispose { }
+        } else {
+            fun refresh() {
+                livePosition = if (ctrl.mediaItemCount > 0) ctrl.currentPosition else 0L
+            }
+            val listener = object : Player.Listener {
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    refresh()
+                }
+
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                    refresh()
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    refresh()
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    refresh()
+                }
+            }
+            ctrl.addListener(listener)
+            refresh()
+            onDispose { ctrl.removeListener(listener) }
+        }
+    }
+    LaunchedEffect(controller, item?.mediaId) {
+        val ctrl = controller ?: return@LaunchedEffect
+        while (true) {
+            livePosition = if (ctrl.mediaItemCount > 0) ctrl.currentPosition else 0L
+            delay(100)
+        }
+    }
+    // Parent tick is only a fallback seed; the live sample above is what
+    // the lyric strip and the slider read.
+    val position = livePosition
     // Slow vinyl-style rotation of the disc artwork while playing (18s/rev).
     val playingNow = tick >= 0 && c.isPlaying
     val coverStyle by Prefs.flow(ctx, Settings.PlayCoverStyle, "CIRCLE").collectAsState(initial = "CIRCLE")
@@ -437,14 +542,8 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         "END" -> TextAlign.End
         else -> TextAlign.Center
     }
-    val lyricsOverridesRaw by Prefs.flow(ctx, Settings.LyricsSourceOverrides, "").collectAsState(initial = "")
-    val lyricsSourceOverride = remember(item?.mediaId, lyricsOverridesRaw) {
-        item?.mediaId?.let { parseLyricsSourceOverrides(lyricsOverridesRaw)[it] }
-    }
-    var showLyricsSourceMenu by remember(item?.mediaId) { mutableStateOf(false) }
-    var lyrics by remember(item?.mediaId, lyricsSourceOverride) { mutableStateOf<ParsedLyrics?>(null) }
-    var lyricsLoading by remember(item?.mediaId, lyricsSourceOverride) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val randomModeOn by StreamResolver.randomMode.collectAsState()
     val (source, rawId) = SongItem.fromMediaId(item?.mediaId ?: "")
     val songItem = SongItem(
         id = rawId, title = title, duration = if (duration > 0) duration / 1000 else -1,
@@ -455,6 +554,22 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     )
     val likedSong by vm.db.songDao().observeById(com.github.nothing3963.music.db.dbKeyOf(songItem)).collectAsState(initial = null)
     val liked = likedSong?.liked == true
+    // Per-song lyrics source/offset live on the song row (lyricsSource /
+    // lyricsOffsetMs); the old global Prefs maps were migrated once at
+    // startup into these columns.
+    val lyricsSourceOverride = likedSong?.lyricsSource
+    val publicLyricsMasterOn by Prefs.flow(ctx, Settings.PublicLyricsMasterEnabled, true).collectAsState(initial = true)
+    val publicLyricsEnabledRaw by Prefs.flowNullable(ctx, Settings.PublicLyricsEnabled).collectAsState(initial = null)
+    val publicLyricsEnabled = if (publicLyricsMasterOn) parsePublicLyricsEnabled(publicLyricsEnabledRaw) else emptySet()
+    val publicLyricsOrderRaw by Prefs.flow(ctx, Settings.PublicLyricsOrder, formatPublicLyrics(PublicLyricsSource.DEFAULT_ORDER)).collectAsState(initial = formatPublicLyrics(PublicLyricsSource.DEFAULT_ORDER))
+    val publicLyricsOrder = parsePublicLyricsOrder(publicLyricsOrderRaw)
+    var showLyricsSourceMenu by remember(item?.mediaId) { mutableStateOf(false) }
+    var lyrics by remember(item?.mediaId, lyricsSourceOverride) { mutableStateOf<ParsedLyrics?>(null) }
+    var lyricsLoading by remember(item?.mediaId, lyricsSourceOverride) { mutableStateOf(false) }
+    // Whether the lyrics currently shown were fetched with the duration
+    // known; an unknown-duration fetch (auto-resume before READY) may have
+    // picked a wrong-version timeline and is refetched once known.
+    var lyricsKnown by remember(item?.mediaId, lyricsSourceOverride) { mutableStateOf(false) }
     val toastDownloaded = stringResource(R.string.downloaded)
     val toastDownloadFailed = stringResource(R.string.download_failed)
     val toastSavedLib = stringResource(R.string.saved_to_library)
@@ -476,18 +591,59 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     var toast by remember { mutableStateOf<String?>(null) }
     var swipeHandled by remember(item?.mediaId) { mutableStateOf(false) }
     LaunchedEffect(item?.mediaId) { swipeHandled = false }
-    LaunchedEffect(showLyrics, item?.mediaId, lyricsSourceOverride) {
+    LaunchedEffect(showLyrics, item?.mediaId, lyricsSourceOverride, duration > 0) {
         // Always fetch: cover mode shows the current lyric line above the
         // cover, so lyrics are needed even before the user opens the full
         // lyrics view (the old gate only fetched once showLyrics was on).
-        if (lyrics == null && !lyricsLoading) {
-            lyricsLoading = true
-            lyrics = try { vm.fetchLyrics(songItem, lyricsSourceOverride) } catch (e: Exception) { null }
-            if (lyrics == null && !lyricsSourceOverride.isNullOrBlank() && !lyricsSourceOverride.equals("AUTO", ignoreCase = true)) {
+        // The fetch also reruns when the player first reports the real
+        // duration: a fetch started before that (auto-resume) picked its
+        // lyric version without the duration and can be misaligned for the
+        // whole track; the service keeps the two cache entries separate.
+        // No in-flight guard here: this effect restarts when the duration
+        // becomes known, and the restarted invocation must fetch even if
+        // the cancelled predecessor has not run its finally yet —
+        // early-returning on lyricsLoading would leave the strip blank
+        // until an unrelated key change (e.g. opening the lyrics view)
+        // retriggered the effect. The service dedupes concurrent fetches
+        // with the same cache key.
+        if (lyrics != null && !(duration > 0 && !lyricsKnown)) return@LaunchedEffect
+        lyricsLoading = true
+        try {
+            // Cover mode shows the rolling strip from this state, so a
+            // null result must not leave it blank forever (the null is not
+            // cached, but nothing would re-run this effect on its own).
+            // Retry a few times on a short backoff before giving up for
+            // this composition; once a non-null timeline lands, the
+            // duration-known refetch above still replaces it if needed.
+            var fetched = try { vm.loadLyrics(songItem, lyricsSourceOverride) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { null }
+            var attempt = 0
+            while (fetched == null && isActive && attempt < 4) {
+                attempt++
+                delay(2000L * attempt)
+                if (!isActive) break
+                fetched = try { vm.loadLyrics(songItem, lyricsSourceOverride) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { null }
+            }
+            if (!isActive) return@LaunchedEffect
+            lyrics = fetched
+            lyricsKnown = songItem.duration > 0
+            if (fetched == null && !lyricsSourceOverride.isNullOrBlank() && !lyricsSourceOverride.equals("AUTO", ignoreCase = true)) {
                 toast = toastLyricsUnavailable
             }
+        } finally {
             lyricsLoading = false
         }
+    }
+    // Lyrics-vs-audio offset (ms) is stored per song: positive delays the
+    // lyrics (line changes later), negative advances them.
+    val lyricsOffsetMs = likedSong?.lyricsOffsetMs ?: 0
+    var showLyricsOffset by remember(item?.mediaId) { mutableStateOf(false) }
+    var lyricsOffsetDraft by remember(item?.mediaId, showLyricsOffset) { mutableIntStateOf(lyricsOffsetMs) }
+    val effectiveLyricPosition = remember(position, lyricsOffsetMs) {
+        (position + lyricsOffsetMs.toLong()).coerceAtLeast(0L)
     }
     LaunchedEffect(sleepMins, item?.mediaId) {
         if (sleepMins > 0) {
@@ -509,24 +665,46 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         val switchLabel = stringResource(R.string.lyrics_source_switch)
         val autoLabel = stringResource(R.string.lyrics_source_auto)
         val lrcLibLabel = stringResource(R.string.lyrics_source_lrclib)
+        val amllLabel = stringResource(R.string.lyrics_source_amll)
+        val karalyrLabel = stringResource(R.string.lyrics_source_karalyr)
+        val lastWaveLabel = stringResource(R.string.lyrics_source_lastwave)
+        val lrcmuxLabel = stringResource(R.string.lyrics_source_lrcmux)
         val options = buildList {
             add("AUTO" to autoLabel)
-            if (source in LYRICS_CAPABLE_SOURCES) add(source.storedId to sourceLabel(source))
-            add(Source.KUGOU.storedId to sourceLabel(Source.KUGOU))
-            add("LRCLIB" to lrcLibLabel)
-            add(Source.KUWO.storedId to sourceLabel(Source.KUWO))
-            add(Source.QQ.storedId to sourceLabel(Source.QQ))
-            add(Source.NETEASE.storedId to sourceLabel(Source.NETEASE))
+            for (lib in publicLyricsOrder) {
+                if (lib !in publicLyricsEnabled) continue
+                when (lib) {
+                    PublicLyricsSource.AMLL -> add(lib.name to amllLabel)
+                    PublicLyricsSource.KARALYR -> add(lib.name to karalyrLabel)
+                    PublicLyricsSource.LASTWAVE -> add(lib.name to lastWaveLabel)
+                    PublicLyricsSource.LRCMUX -> add(lib.name to lrcmuxLabel)
+                    PublicLyricsSource.LRCLIB -> add(lib.name to lrcLibLabel)
+                }
+            }
+            // Candidate sources in the user's candidate order (including the
+            // song's own source at its candidate position).
+            val candidateOrder = (StreamResolver.candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct()
+            for (cand in listOfNotNull(source.takeIf { it in LYRICS_CAPABLE_SOURCES }) + candidateOrder) {
+                if (cand == Source.LOCAL || cand !in LYRICS_CAPABLE_SOURCES) continue
+                add(cand.storedId to sourceLabel(cand))
+            }
         }.distinctBy { it.first.uppercase() }
-        val providerKey = lyrics?.provider?.trim()?.uppercase()
         val overrideKey = lyricsSourceOverride?.trim()?.uppercase()?.takeIf { it.isNotEmpty() && it != "AUTO" }
-        val selectedKey = overrideKey ?: providerKey ?: "AUTO"
-        Box {
+        // AUTO stays selected whenever no per-song override is stored; the
+        // provider that actually answered is not a user pick.
+        val selectedKey = overrideKey ?: "AUTO"
+            Box {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { showLyricsSourceMenu = true }) {
                     Icon(
                         Icons.Filled.SwapHoriz, switchLabel,
                         tint = if (overrideKey != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { showLyricsOffset = true }) {
+                    Icon(
+                        Icons.Filled.Tune, stringResource(R.string.lyrics_offset_title),
+                        tint = if (lyricsOffsetMs != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = { scope.launch(Dispatchers.IO) { Prefs.write(ctx, Settings.TranslateLyrics, !translate) } }) {
@@ -539,13 +717,14 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                         text = { Text(label) },
                         onClick = {
                             showLyricsSourceMenu = false
-                            val mid = item?.mediaId
-                            if (!mid.isNullOrBlank()) {
-                                scope.launch(Dispatchers.IO) {
-                                    val cur = parseLyricsSourceOverrides(lyricsOverridesRaw).toMutableMap()
-                                    if (value.equals("AUTO", ignoreCase = true)) cur.remove(mid) else cur[mid] = value.uppercase()
-                                    Prefs.write(ctx, Settings.LyricsSourceOverrides, formatLyricsSourceOverrides(cur))
+                            scope.launch(Dispatchers.IO) {
+                                // Picking AUTO clears the cached binding so the
+                                // automatic chain re-resolves instead of reusing
+                                // the timeline a previous pick left behind.
+                                if (value.equals("AUTO", ignoreCase = true)) {
+                                    vm.invalidateLyrics(songItem.mediaId())
                                 }
+                                vm.setLyricsSource(com.github.nothing3963.music.db.dbKeyOf(songItem), value)
                             }
                         },
                         leadingIcon = { if (selectedKey == value.uppercase()) Icon(Icons.Filled.Check, null) }
@@ -597,11 +776,10 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 }
                 IconButton(onClick = { showSleep = true }) {
                     Icon(
-                        Icons.Filled.Bedtime, stringResource(R.string.sleep_timer),
+                        Icons.Filled.Schedule, stringResource(R.string.sleep_timer),
                         tint = if (sleepMins > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                IconButton(onClick = { showSave = true }) { Icon(Icons.Filled.PlaylistAdd, stringResource(R.string.add_to_playlist)) }
                 IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreHoriz, stringResource(R.string.more)) }
             }
         }
@@ -634,15 +812,42 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             }
             IconButton(onClick = { seekToVisibleIndex(c, 1) }) { Icon(Icons.Filled.SkipNext, stringResource(R.string.next), Modifier.size(32.dp)) }
             IconButton(onClick = {
-                c.repeatMode = when (c.repeatMode) {
-                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                    else -> Player.REPEAT_MODE_OFF
+                // Four-position cycle: off -> all -> one -> random -> off.
+                // Random mode carries its own progression (MusicService), so
+                // the native repeat stays OFF while it is on; leaving it
+                // clears the snapshot and restores the plain playlist view.
+                if (randomModeOn) {
+                    StreamResolver.randomMode.value = false
+                    StreamResolver.randomSnapshot = null
+                    StreamResolver.randomSnapshotMediaIds = null
+                    c.repeatMode = Player.REPEAT_MODE_OFF
+                    MusicService.instance?.rebuildQueueView()
+                    MusicService.instance?.saveQueue()
+                } else when (c.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> c.repeatMode = Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> c.repeatMode = Player.REPEAT_MODE_ONE
+                    else -> {
+                        c.repeatMode = Player.REPEAT_MODE_OFF
+                        StreamResolver.randomMode.value = true
+                        StreamResolver.randomSnapshot = null
+                        StreamResolver.randomSnapshotMediaIds = null
+                        MusicService.instance?.rebuildQueueView()
+                        MusicService.instance?.saveQueue()
+                        scope.launch(Dispatchers.IO) {
+                            StreamResolver.loadTodayCounts(ctx)
+                            withContext(Dispatchers.Main) {
+                                MusicService.instance?.rebuildQueueView()
+                            }
+                        }
+                    }
                 }
             }) {
                 Icon(
-                    if (c.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, stringResource(R.string.repeat_mode),
-                    tint = if (c.repeatMode == Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+                    if (randomModeOn) Icons.Filled.Shuffle
+                    else if (c.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne
+                    else Icons.Filled.Repeat,
+                    if (randomModeOn) stringResource(R.string.random_mode) else stringResource(R.string.repeat_mode),
+                    tint = if (!randomModeOn && c.repeatMode == Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -669,7 +874,7 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 } else {
                     LyricsBox(
                         Modifier.weight(1f).fillMaxWidth(),
-                        lyricsLoading, lyrics, position, playerTextAlign,
+                        lyricsLoading, lyrics, effectiveLyricPosition, playerTextAlign,
                         showTranslation = translate
                     )
                     lyricsActions()
@@ -679,13 +884,19 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
         // Complementary display above the transport controls on the
         // right pane: cover mode -> the rolling current lyric line;
         // lyrics mode -> a small cover thumb (tap returns to cover).
-        val controlsTopSlot: @Composable () -> Unit = {
+        // ColumnScope receiver so the lyric strip can weight itself into
+        // the blank above the controls.
+        val controlsTopSlot: @Composable ColumnScope.() -> Unit = {
             if (!showLyrics) {
+                // Fill the whole blank above the controls: the strip
+                // centers its text in that height and shows more
+                // context lines the taller the blank is.
                 CurrentLyricStrip(
-                    Modifier.fillMaxWidth().heightIn(min = 72.dp),
-                    lyricsLoading, lyrics, position, playerTextAlign,
+                    Modifier.weight(1f).fillMaxWidth(),
+                    lyricsLoading, lyrics, effectiveLyricPosition, playerTextAlign,
                     showTranslation = translate,
-                    onClick = { showLyrics = true }
+                    onClick = { showLyrics = true },
+                    fillAvailableHeight = true
                 )
             } else {
                 MiniCoverThumb(
@@ -717,7 +928,11 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
             } else {
                 Column(paneModifier.fillMaxHeight()) {
                     controlsTopSlot()
-                    Spacer(Modifier.weight(1f))
+                    // Cover mode: the weighted lyric strip already fills
+                    // the blank. Lyrics mode: keep pushing the controls
+                    // to the bottom.
+                    if (showLyrics) Spacer(Modifier.weight(1f))
+                    else Spacer(Modifier.height(MaterialTheme.typography.titleMedium.lineHeight.value.dp))
                     controlColumn(Modifier.fillMaxWidth())
                 }
             }
@@ -750,17 +965,25 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
                 // high. The drag box still spans the full area.
                 verticalAlignment = Alignment.BottomCenter
             )
-            Spacer(Modifier.height(8.dp))
+            // Cover bottom -> title gap: the strip reserves only the
+            // previous/current/next lines, so with Arranged.Center the
+            // bottom padding is one line; then a spacer to the title.
+            Spacer(Modifier.height(4.dp))
             CurrentLyricStrip(
-                Modifier.fillMaxWidth().heightIn(min = 72.dp),
-                lyricsLoading, lyrics, position, playerTextAlign,
+                Modifier.fillMaxWidth().heightIn(min = 62.dp),
+                lyricsLoading, lyrics, effectiveLyricPosition, playerTextAlign,
                 showTranslation = translate,
                 onClick = { showLyrics = true }
             )
+            // Blank band between the lyric strip and the title below:
+            // one full lyric-current-line height (titleMedium line height)
+            // left empty so the rolling lines never crowd the song title.
+            // The weighted cover area above absorbs the difference.
+            Spacer(Modifier.height(MaterialTheme.typography.titleMedium.lineHeight.value.dp))
         } else {
             LyricsBox(
                 Modifier.weight(1f).fillMaxWidth(),
-                lyricsLoading, lyrics, position, playerTextAlign,
+                lyricsLoading, lyrics, effectiveLyricPosition, playerTextAlign,
                 showTranslation = translate
             )
             lyricsActions()
@@ -801,6 +1024,40 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     }
 
     if (showSave) SaveToPlaylistDialog(vm, listOf(songItem)) { showSave = false }
+
+    if (showLyricsOffset) {
+        AlertDialog(
+            onDismissRequest = { showLyricsOffset = false },
+            title = { Text(stringResource(R.string.lyrics_offset_title)) },
+            text = {
+                val dlgMaxH = if (LocalWindowAdaptive.current.lowHeight) 240.dp else 360.dp
+                Column(Modifier.heightIn(max = dlgMaxH).verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.lyrics_offset_ms_fmt, String.format(Locale.US, "%+d", lyricsOffsetDraft)))
+                    Slider(
+                        value = lyricsOffsetDraft.toFloat(),
+                        onValueChange = { v ->
+                            val ms = v.roundToInt()
+                            lyricsOffsetDraft = ms
+                            scope.launch(Dispatchers.IO) {
+                                vm.setLyricsOffset(com.github.nothing3963.music.db.dbKeyOf(songItem), ms)
+                            }
+                        },
+                        valueRange = -30000f..30000f,
+                        steps = 119
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLyricsOffset = false }) { Text(stringResource(R.string.done_btn)) } },
+            dismissButton = {
+                TextButton(onClick = {
+                    lyricsOffsetDraft = 0
+                    scope.launch(Dispatchers.IO) {
+                        vm.setLyricsOffset(com.github.nothing3963.music.db.dbKeyOf(songItem), 0)
+                    }
+                }) { Text(stringResource(R.string.reset_btn)) }
+            }
+        )
+    }
 
     if (showTempo) {
         var speed by remember { mutableFloatStateOf(c.playbackParameters.speed) }
@@ -1032,96 +1289,11 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
     }
 
     if (showInfo) {
-        val unknownStr = stringResource(R.string.field_unknown)
-        val albumTitle = item?.mediaMetadata?.albumTitle?.toString().orEmpty()
-        val trackFormat = remember(item?.mediaId) {
-            runCatching {
-                c.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }
-                    ?.getTrackFormat(0)
-            }.getOrNull()
-        }
-        val bitrateText = trackFormat?.let { f ->
-            val bitrate = trackBitrate(f)
-            if (bitrate > 0) "${bitrate / 1000} kbps" else unknownStr
-        } ?: unknownStr
-        val formatText = trackFormat?.let { f ->
-            val mime = f.sampleMimeType ?: ""
-            val codec = f.codecs ?: ""
-            listOfNotNull(
-                when (mime) {
-                    "audio/mpeg" -> "MP3"
-                    "audio/mp4" -> "AAC/M4A"
-                    "audio/webm" -> "Opus/WebM"
-                    "audio/ogg" -> "Ogg"
-                    "audio/flac" -> "FLAC"
-                    "audio/wav" -> "WAV"
-                    else -> mime.ifBlank { null }
-                },
-                codec.ifBlank { null }
-            ).joinToString(" / ").ifBlank { unknownStr }
-        } ?: unknownStr
-        val sampleRateText = trackFormat?.let { f ->
-            if (f.sampleRate > 0) "${f.sampleRate / 1000.0} kHz" else unknownStr
-        } ?: unknownStr
-        val channelsText = trackFormat?.let { f ->
-            if (f.channelCount > 0) "${f.channelCount}" else unknownStr
-        } ?: unknownStr
-        val sourceLabel = sourceLabel(source)
-        val dlState = likedSong?.downloadState ?: 0
-        val dlText = stringResource(
-            when (dlState) {
-                2 -> R.string.field_dl_done
-                1 -> R.string.field_dl_doing
-                else -> R.string.field_dl_none
-            }
-        )
-        val addedText = likedSong?.createDate?.takeIf { it > 0 }?.let { ts ->
-            SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(ts))
-        } ?: unknownStr
-        val rows = listOf(
-            R.string.field_song_name to title,
-            R.string.artists to artist,
-            R.string.field_album to albumTitle.ifBlank { unknownStr },
-            R.string.field_duration to fmtDuration(if (duration > 0) duration / 1000 else songItem.duration),
-            R.string.field_bitrate to bitrateText,
-            R.string.field_format to formatText,
-            R.string.field_sample_rate to sampleRateText,
-            R.string.field_channels to channelsText,
-            R.string.field_source to sourceLabel,
-            R.string.field_song_id to rawId,
-            R.string.field_liked to stringResource(
-                if (liked) R.string.field_yes else R.string.field_no
-            ),
-            R.string.field_play_time to fmtDuration((likedSong?.totalPlayTime ?: 0L) / 1000),
-            R.string.field_added to addedText,
-            R.string.field_download to dlText
-        )
-        AlertDialog(
-            onDismissRequest = { showInfo = false },
-            title = { Text(stringResource(R.string.info)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    rows.forEach { (labelRes, value) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                            Text(
-                                stringResource(labelRes),
-                                Modifier.weight(0.38f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                value.ifBlank { unknownStr },
-                                Modifier.weight(0.62f),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInfo = false }) { Text(stringResource(R.string.ok_btn)) }
-            }
-        )
+        // Same dialog as the list entry points (SongInfoDialog), so the
+        // fields/interactions match everywhere. The bitrate/format rows the
+        // old player-only dialog read from the live track format are dropped;
+        // SongInfoDialog covers them via the song row + stored sources.
+        SongInfoDialog(vm, songItem, { showInfo = false }, onOpen)
     }
 }
 
@@ -1129,6 +1301,3 @@ fun PlayerScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onS
 // sees a single, explicit @OptIn boundary.
 @OptIn(UnstableApi::class)
 private fun playerAudioSessionId(controller: MediaController): Int = controller.audioSessionId
-
-@OptIn(UnstableApi::class)
-private fun trackBitrate(format: androidx.media3.common.Format): Int = format.bitrate

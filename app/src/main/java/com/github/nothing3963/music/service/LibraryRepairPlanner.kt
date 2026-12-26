@@ -94,6 +94,8 @@ private fun mergeArtists(primary: Artist, other: Artist): Artist = primary.copy(
  *    among existing albums, else a deterministic derived album id;
  *  - missing song fields (album name/id, album artist, year, cover, duration,
  *    track number) are filled from the album / source rows;
+ *  - per-song lyrics provider picks (song.lyricsSource) are cleared, so every
+ *    song falls back to the automatic lyrics chain after a rebuild;
  *  - albums get their title/artist/year/cover filled, and their `songCount`,
  *    `duration`, `lastUpdateTime` recalculated from their linked songs;
  *  - `album_artist_map` is rebuilt (album artist when it resolves to an artist
@@ -326,6 +328,9 @@ fun planLibraryRepair(
         if (updated.thumbnailUrl.isNullOrBlank()) {
             sources.mapNotNull { it.thumbnailUrl }.firstOrNull { it.isNotBlank() }?.let { updated = updated.copy(thumbnailUrl = it) }
         }
+        // A rebuild resets every song to the automatic lyrics chain: drop the
+        // per-song provider pick recorded on the row.
+        updated = updated.copy(lyricsSource = null)
         if (updated != song) songsUpdated++
         finalSongs.add(updated)
     }

@@ -26,7 +26,19 @@ object Settings {
     val SongsTabOrder = stringPreferencesKey("songsTabOrder") // comma-separated SongsTab names
 
     // content / network
+    // Legacy standalone LrcLib switch, folded into PublicLyricsEnabled at
+    // startup (see AppViewModel.normalizePublicLyricsEnabled); no longer
+    // read by any feature code.
     val EnableLrcLib = booleanPreferencesKey("enableLrcLib")
+    // Public lyric libraries (LastWave / Karalyr / LrcLib / Lrcmux / AMLL),
+    // tried after the own source / embedded lyrics and before the
+    // candidate sources. Enabled (absent = per-library defaults) and
+    // Order are comma-separated lists of PublicLyricsSource names.
+    val PublicLyricsMasterEnabled = booleanPreferencesKey("publicLyricsMasterEnabled")
+    val PublicLyricsEnabled = stringPreferencesKey("publicLyricsEnabled")
+    val PublicLyricsEnabledNormalized = booleanPreferencesKey("publicLyricsEnabledNormalized")
+    val PublicLyricsOrder = stringPreferencesKey("publicLyricsOrder")
+    val PublicLyricsOrderRescored = booleanPreferencesKey("publicLyricsOrderRescored")
     val ProxyEnabled = booleanPreferencesKey("proxyEnabled")
     val ProxyUrl = stringPreferencesKey("proxyUrl")
     val ProxyType = stringPreferencesKey("proxyType")
@@ -65,7 +77,12 @@ object Settings {
     val ShowLyrics = booleanPreferencesKey("showLyrics")
     val PlayCoverStyle = stringPreferencesKey("playCoverStyle") // CIRCLE / SQUARE
     val TranslateLyrics = booleanPreferencesKey("translateLyrics")
+    // Legacy global lyrics settings (pre DB v12). Kept only so the stored
+    // values can be migrated one-time onto each song row; no longer read
+    // by the player screens.
     val LyricsSourceOverrides = stringPreferencesKey("lyricsSourceOverrides") // mediaId=SOURCE;... per-song lyrics provider picks
+    val LyricsOffsetMs = intPreferencesKey("lyricsOffsetMs") // ms shift added to lyric timestamps vs audio (default 0)
+    val LyricsSettingsMigrated = booleanPreferencesKey("lyricsSettingsMigrated") // one-time per-song migration done
     val LockQueue = booleanPreferencesKey("lockQueue")
     val DisableScreenshot = booleanPreferencesKey("disableScreenshot")
     val SearchSource = stringPreferencesKey("searchSource") // KUWO / YOUTUBE

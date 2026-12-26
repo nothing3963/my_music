@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -89,7 +91,7 @@ private fun mediaItemToSongItem(mi: MediaItem, durationSec: Long = -1): SongItem
 }
 
 @Composable
-fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBack: () -> Unit, onOpen: (Route) -> Unit = {}) {
+fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBack: () -> Unit, onOpen: (Route) -> Unit = {}, active: Boolean = true) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val c = controller
@@ -147,6 +149,19 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
     // (first lazy item) instead of staying pinned and eating the short
     // screen height. Portrait keeps the pinned header.
     val scrollableHeader = queueAdaptive.isLandscape
+    // Jump to the currently playing song when this screen becomes visible
+    // (tab switch or route push). Both list branches stay composed while
+    // hidden, so this runs on the active flip rather than first composition.
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val currentIdx by rememberUpdatedState(if (tick >= 0) c.currentMediaItemIndex else 0)
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        val pos = visibleIdxs.indexOf(currentIdx)
+        if (pos < 0) return@LaunchedEffect
+        val itemIdx = (if (scrollableHeader) 1 else 0) + pos
+        if (queueColumns == 1) listState.scrollToItem(itemIdx) else gridState.scrollToItem(itemIdx)
+    }
     Column(Modifier.fillMaxSize()) {
         // The queue is single-column in portrait, where drag-reorder moves
         // items 1:1 along the vertical axis. In landscape it splits into
@@ -318,7 +333,7 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
         // moves a whole visual row at a time). Both share the cell below.
         val listModifier = Modifier.fillMaxSize().then(if (queueListMaxW == Dp.Unspecified) Modifier else Modifier.widthIn(max = queueListMaxW))
         if (queueColumns == 1) {
-        LazyColumn(listModifier) {
+        LazyColumn(state = listState, modifier = listModifier) {
             if (scrollableHeader) {
                 item(key = "__queue_header__") { queueHeader() }
             }
@@ -436,7 +451,7 @@ fun QueueScreen(vm: AppViewModel, controller: MediaController?, tick: Long, onBa
             }
         }
         } else {
-        LazyVerticalGrid(columns = GridCells.Fixed(queueColumns), modifier = listModifier) {
+        LazyVerticalGrid(columns = GridCells.Fixed(queueColumns), state = gridState, modifier = listModifier) {
             if (scrollableHeader) {
                 item(key = "__queue_header__", span = { GridItemSpan(maxLineSpan) }) { queueHeader() }
             }

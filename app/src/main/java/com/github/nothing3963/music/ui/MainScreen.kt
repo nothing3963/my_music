@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil3.compose.AsyncImage
@@ -100,7 +101,6 @@ import com.github.nothing3963.music.network.DEFAULT_CATEGORIES_ENABLED_SOURCES
 import com.github.nothing3963.music.network.DEFAULT_RANKINGS_ENABLED_SOURCES
 import com.github.nothing3963.music.network.RECOMMENDATION_CAPABLE_SOURCES
 import com.github.nothing3963.music.network.ParsedLyrics
-import com.github.nothing3963.music.service.parseLyricsSourceOverrides
 import com.github.nothing3963.music.network.formatSources
 import com.github.nothing3963.music.network.parseSourceSet
 import com.github.nothing3963.music.playback.MediaItemFactory
@@ -109,10 +109,11 @@ import com.github.nothing3963.music.playback.StreamPrefetcher
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
-import com.github.nothing3963.music.vm.fetchLyrics
+import com.github.nothing3963.music.vm.loadLyrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import com.github.nothing3963.music.db.entities.Song as DbSong
@@ -156,23 +157,83 @@ private fun MiniPlayerLyric(
             artistText = com.github.nothing3963.music.db.normalizeArtistText(artist)
         )
     }
-    val ctx = LocalContext.current
-    val overridesRaw by Prefs.flow(ctx, Settings.LyricsSourceOverrides, "").collectAsState(initial = "")
-    val sourceOverride = remember(mediaId, overridesRaw) { mediaId?.let { parseLyricsSourceOverrides(overridesRaw)[it] } }
+    val minibSong by vm.db.songDao().observeById(com.github.nothing3963.music.db.dbKeyOf(songItem)).collectAsState(initial = null)
+    val sourceOverride = minibSong?.lyricsSource
     var lyrics by remember(mediaId, sourceOverride) { mutableStateOf<ParsedLyrics?>(null) }
     var loading by remember(mediaId, sourceOverride) { mutableStateOf(false) }
-    LaunchedEffect(mediaId, sourceOverride) {
-        if (lyrics == null && !loading) {
-            loading = true
-            lyrics = try { vm.fetchLyrics(songItem, sourceOverride) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+    // See PlayerScreen: a fetch made before the player reported the real
+    // duration may carry a wrong-version timeline; refetch once known.
+    var lyricsKnown by remember(mediaId, sourceOverride) { mutableStateOf(false) }
+    LaunchedEffect(mediaId, sourceOverride, durationMs > 0) {
+        // No in-flight guard (see PlayerScreen): the restart when the
+        // duration becomes known must fetch even if the cancelled
+        // predecessor has not cleared its loading flag yet.
+        if (lyrics != null && !(durationMs > 0 && !lyricsKnown)) return@LaunchedEffect
+        loading = true
+        try {
+            // Same short retry as the full player: a null result is not
+            // cached, but nothing would re-run this effect on its own, so
+            // the bar would stay blank until the full lyrics view loaded.
+            var fetched = try { vm.loadLyrics(songItem, sourceOverride) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            var attempt = 0
+            while (fetched == null && isActive && attempt < 4) {
+                attempt++
+                delay(2000L * attempt)
+                if (!isActive) break
+                fetched = try { vm.loadLyrics(songItem, sourceOverride) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            }
+            if (!isActive) return@LaunchedEffect
+            lyrics = fetched
+            lyricsKnown = songItem.duration > 0
+        } finally {
             loading = false
         }
     }
     // The bar's coarse 500ms tick quantizes position to up to 0.5s late, so
     // the lyric lagged the full player. Sample the controller at 100ms
     // while playing (position-derived only; no extra recomposition churn
-    // beyond the text change itself).
+    // beyond the text change itself). A Player.Listener refreshes the
+    // position the instant it jumps — most importantly the auto-resume
+    // seek to the persisted position on cold start, which the 100ms poll
+    // would otherwise show as the opening line for one poll cycle (and
+    // the line then "jumps" out of sync with the full player). Seeks,
+    // media-item transitions and play/pause transitions all refresh;
+    // the poll stays as the steady-state fallback while playing.
     var livePosition by remember(mediaId, controller) { mutableLongStateOf(position) }
+    DisposableEffect(controller, mediaId) {
+        val c = controller
+        if (c == null) {
+            onDispose { }
+        } else {
+            fun refresh() {
+                livePosition = if (c.mediaItemCount > 0) c.currentPosition else 0L
+            }
+            val listener = object : Player.Listener {
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    refresh()
+                }
+
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                    refresh()
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    refresh()
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    refresh()
+                }
+            }
+            c.addListener(listener)
+            refresh()
+            onDispose { c.removeListener(listener) }
+        }
+    }
     LaunchedEffect(controller, mediaId) {
         val c = controller ?: return@LaunchedEffect
         while (true) {
@@ -181,8 +242,10 @@ private fun MiniPlayerLyric(
         }
     }
     val effectivePosition = if (controller != null) livePosition else position
+    // Same per-song lyrics offset as the full player (song row column).
+    val lyricPosition = (effectivePosition + (minibSong?.lyricsOffsetMs ?: 0).toLong()).coerceAtLeast(0L)
     val text = lyrics?.let { parsed ->
-        val idx = parsed.lineIndexAt(effectivePosition)
+        val idx = parsed.lineIndexAt(lyricPosition)
         parsed.lines.getOrNull(idx)?.text?.takeIf { it.isNotBlank() }
     }
     // No lyric line yet (loading done, nothing found): don't leave an empty
@@ -228,7 +291,11 @@ fun fmtDuration(sec: Long): String {
 
 fun DbSong.toItem(): SongItem {
     // Local file first: a merged row with a LOCAL sourceId plays the on-device file.
-    val picked = com.github.nothing3963.music.db.pickSourceArtistId(sourceIds, listOf(Source.LOCAL) + DEFAULT_CANDIDATE_ORDER)
+    val preferred = defaultSource?.let { Source.fromStoredId(it) }
+    val picked = com.github.nothing3963.music.db.pickSourceArtistId(
+        sourceIds,
+        listOfNotNull(preferred, Source.LOCAL) + DEFAULT_CANDIDATE_ORDER
+    )
     val (src, rawId) = picked ?: ((if (id.isNotEmpty() && id.all { it.isDigit() }) Source.KUWO else Source.YOUTUBE) to id)
     return SongItem(
         id = rawId, title = title, duration = duration, thumbnailUrl = thumbnailUrl,
@@ -424,7 +491,7 @@ fun MainScreen(vm: AppViewModel = viewModel()) {
                 when (t) {
                     0 -> HomeScreen(vm, onOpen = { pushRoute(it) }, onPlay = { playOne(it) }, onPlayList = { items, i -> playSongs(items, i) }, controller = controller, pageMemory = pageMemory)
                     1 -> SongsScreen(vm, onOpen = { pushRoute(it) }, onPlayList = { items, i -> playSongs(items, i) }, controller = controller, tabSeed = songsTabSeed, tabTarget = songsTabTarget, songSelectionMemory = songSelectionMemory)
-                    2 -> QueueScreen(vm, controller, tick, onBack = { tab = 0 }, onOpen = { pushRoute(it) })
+                    2 -> QueueScreen(vm, controller, tick, onBack = { tab = 0 }, onOpen = { pushRoute(it) }, active = active)
                     else -> ProfileScreen(vm, onOpen = { pushRoute(it) }, onSelectTab = { tab = it }, onOpenSongsTab = { target -> songsTabTarget = target; songsTabSeed++; tab = 1 }, active = active)
                 }
             }

@@ -83,6 +83,7 @@ import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
+import java.util.Calendar
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -115,11 +116,127 @@ object StreamResolver {
      */
     val queueView = MutableStateFlow<QueueView.View>(QueueView.View(emptyList()))
 
-    /** Rebuilds [queueView] from the player's current timeline; call on the main thread. */
+    /**
+     * Random playback mode (the fourth repeat cycle position): the queue
+     * panel keeps the playlist order; [queueView] becomes an invisible
+     * snapshot holding only the smallest-today-count batch, shuffled with
+     * the current song pinned first. Progression follows snapshot
+     * positions (see [QueueView.View.nextAfterPosition]); the snapshot is
+     * regenerated only when the batch tail is reached, when the current
+     * song leaves it (manual jump), or when the timeline/source config
+     * invalidates it — never on ordinary transitions.
+     */
+    val randomMode = MutableStateFlow(false)
+
+    /**
+     * Today-play-count cache backing random mode, keyed by library song key
+     * ([metadataQueueSongKey]). Loaded once at service start and refreshed
+     * by a background query whenever a new random batch is generated and
+     * incremented in place as each play event is recorded; null while
+     * unloaded (random mode then treats every count as 0).
+     */
+    @Volatile var todayCounts: ConcurrentHashMap<String, Int>? = null
+
+    /** Day start [todayCounts] was loaded for; a stale day is treated as empty. */
+    @Volatile var todayCountsDayStart: Long = -1L
+
+    /** Stored random-mode snapshot (playlist indices in play order), or null when absent. */
+    @Volatile var randomSnapshot: List<Int>? = null
+
+    /** Media ids parallel to [randomSnapshot], recorded at generation for validity checks. */
+    @Volatile var randomSnapshotMediaIds: List<String>? = null
+
+    /** Local midnight today (the `since` bound for today's play counts). */
+    fun startOfToday(): Long {
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    /** Reloads [todayCounts] from the event table; must run off the main thread. */
+    suspend fun loadTodayCounts(ctx: Context) {
+        val day = startOfToday()
+        try {
+            val stats = (ctx.applicationContext as App).database.eventDao().statsSince(day, 100000)
+            todayCounts = ConcurrentHashMap(stats.associate { it.songId to it.playCount })
+            todayCountsDayStart = day
+        } catch (e: Exception) {
+            // Keep the previous (possibly stale-day) cache; generation falls back to zeros.
+        }
+    }
+
+    /**
+     * Generates a fresh random snapshot anchored at [anchorIndex] (pinned
+     * first), stores it in [randomSnapshot]/[randomSnapshotMediaIds], and
+     * returns the order; null when nothing is eligible. Main thread only
+     * (touches the player timeline).
+     */
+    fun generateRandomBatch(p: Player, anchorIndex: Int): List<Int>? {
+        val n = p.mediaItemCount
+        if (n <= 0 || anchorIndex !in 0 until n) return null
+        val counts = if (todayCountsDayStart == startOfToday()) todayCounts else null
+        val minima = HashMap<String, Int>(n)
+        for (idx in 0 until n) {
+            val mi = p.getMediaItemAt(idx)
+            minima[idx.toString()] = mi?.let {
+                counts?.get(
+                    metadataQueueSongKey(
+                        it.mediaMetadata.title?.toString(),
+                        it.mediaMetadata.artist?.toString(),
+                        it.mediaMetadata.albumTitle?.toString()
+                    )
+                ) ?: 0
+            } ?: 0
+        }
+        val order = QueueView.randomBatchOrder(
+            size = n,
+            minima = minima,
+            qualifies = { idx ->
+                idx == anchorIndex ||
+                    (p.getMediaItemAt(idx)?.let { QueueView.isPlayable(it.mediaId, globalEnabled) } ?: false)
+            },
+            currentIndex = anchorIndex
+        ) ?: return null
+        randomSnapshot = order
+        randomSnapshotMediaIds = order.map { p.getMediaItemAt(it)?.mediaId ?: "" }
+        return order
+    }
+
+    /**
+     * Rebuilds [queueView] from the player's current timeline; call on the
+     * main thread. In random mode the stored snapshot is reused while it
+     * stays valid (current song inside it, every entry still at its
+     * recorded song and playable); otherwise a fresh batch is generated
+     * anchored at the current song.
+     */
     fun rebuildQueueView(player: Player?) {
         val p = player ?: return
         val mediaIds = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
-        queueView.value = QueueView.build(mediaIds, globalEnabled, p.currentMediaItemIndex)
+        val cur = p.currentMediaItemIndex
+        if (!randomMode.value) {
+            randomSnapshot = null
+            randomSnapshotMediaIds = null
+            queueView.value = QueueView.build(mediaIds, globalEnabled, cur)
+            return
+        }
+        val snap = randomSnapshot
+        val snapIds = randomSnapshotMediaIds
+        val valid = snap != null && snapIds != null && snap.size == snapIds.size && snap.isNotEmpty() &&
+            cur in snap &&
+            snap.indices.all { pos ->
+                val idx = snap[pos]
+                idx in mediaIds.indices && mediaIds[idx] == snapIds[pos] &&
+                    (idx == cur || QueueView.isPlayable(mediaIds[idx], globalEnabled))
+            }
+        queueView.value = if (valid) {
+            QueueView.View(snap)
+        } else {
+            val order = generateRandomBatch(p, cur)
+            if (order != null) QueueView.View(order) else QueueView.build(mediaIds, globalEnabled, cur)
+        }
     }
 
     /** Upper bound of one play-url attempt; a hung request fails fast so the next source can be tried. */
@@ -583,7 +700,8 @@ object StreamResolver {
         title: String?,
         artist: String?,
         album: String?,
-        qualityFor: (Source) -> String?
+        qualityFor: (Source) -> String?,
+        exclude: Set<Source>? = null
     ): String? {
         val dao = librarySongDao ?: return null
         if (title.isNullOrBlank() || isBlacklisted(listOf(artist))) return null
@@ -596,7 +714,14 @@ object StreamResolver {
             return null
         } ?: return null
         val ids = com.github.nothing3963.music.db.parseSourceIds(existing.sourceIds)
-        val order = (candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct()
+        val picked = existing.defaultSource?.let { com.github.nothing3963.music.models.Source.fromStoredId(it) }
+        val order = if (exclude == null) {
+            // Playback order: default source first, then the remaining candidates
+            // in order (the local file is already handled by mergedLocalUrl).
+            ((listOfNotNull(picked) + candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct() - Source.LOCAL)
+        } else {
+            ((candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct() - Source.LOCAL - exclude)
+        }
         for (src in order) {
             if (src !in globalEnabled) continue
             val rawId = ids[src.name]?.takeIf { it.isNotBlank() } ?: continue
@@ -614,22 +739,59 @@ object StreamResolver {
         preferLocal: Boolean
     ): String? {
         val (source, id) = SongItem.fromMediaId(mediaId)
-        if (preferLocal && source != Source.LOCAL) {
-            mergedLocalUrl(title, artist, album)?.let { return it }
+        if (!preferLocal) {
+            // Download path: keep the clicked network source first.
+            if (source == Source.LOCAL) {
+                localPlayUrl(id)?.let { return it }
+                return mergedNetworkUrl(mediaId, title, artist, album, qualityFor)
+                    ?: fallbackByTitle(mediaId, title, artist, source, qualityFor, alreadyTried = emptySet())
+            }
+            val direct = if (source in globalEnabled) resolveStreamFrom(source, id, mediaId, qualityFor(source)) else null
+            if (direct != null) return direct
+            mergedNetworkUrl(mediaId, title, artist, album, qualityFor)?.let { return it }
+            return fallbackByTitle(mediaId, title, artist, source, qualityFor, alreadyTried = setOfNotNull(source))
         }
         if (source == Source.LOCAL) {
             localPlayUrl(id)?.let { return it }
-            return mergedNetworkUrl(mediaId, title, artist, album, qualityFor)
-                ?: fallbackByTitle(mediaId, title, artist, source, qualityFor)
+        } else {
+            mergedLocalUrl(title, artist, album)?.let { return it }
         }
-        val direct = if (source in globalEnabled) {
-            resolveStreamFrom(source, id, mediaId, qualityFor(source))
+        // Playback order after the local file: the song's default source, then
+        // the remaining candidates (excluding the default, already tried).
+        val dao = librarySongDao
+        val existing = if (dao != null && !title.isNullOrBlank()) {
+            val primary = com.github.nothing3963.music.db.splitArtistNames(artist).firstOrNull()
+            try {
+                com.github.nothing3963.music.db.resolveExistingSong(dao, title, primary, album, null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
         } else null
-        if (direct != null) return direct
-        // Reuse ids persisted in the library (source_song / Song.sourceIds) before
-        // searching by title: they are stable and cheap to resolve.
-        mergedNetworkUrl(mediaId, title, artist, album, qualityFor)?.let { return it }
-        return fallbackByTitle(mediaId, title, artist, source, qualityFor)
+        val picked = existing?.defaultSource?.let { com.github.nothing3963.music.models.Source.fromStoredId(it) }
+        val alreadyTried = mutableSetOf<Source>()
+        if (picked != null && picked != Source.LOCAL && picked in globalEnabled) {
+            val raw = com.github.nothing3963.music.db.parseSourceIds(existing!!.sourceIds)[picked.name]?.takeIf { it.isNotBlank() }
+            val fromDb = if (raw != null) resolveStreamFrom(picked, raw, mediaId, qualityFor(picked)) else null
+            val url = fromDb ?: if (source == picked) resolveStreamFrom(picked, id, mediaId, qualityFor(picked)) else null
+            if (url != null) return url
+            alreadyTried += picked
+        } else if (picked != null) {
+            alreadyTried += picked
+        }
+        // The clicked source itself must always get a direct attempt (the
+        // pre-picker behaviour): a queue item built from a search result may
+        // not exist in the library yet, so mergedNetworkUrl returns null and
+        // fallbackByTitle skips the own source. Without this the song fails
+        // with "No stream" and playback stops instead of advancing.
+        if (source != Source.LOCAL && source != picked && source in globalEnabled) {
+            resolveStreamFrom(source, id, mediaId, qualityFor(source))?.let { return it }
+            alreadyTried += source
+        }
+        val network = mergedNetworkUrl(mediaId, title, artist, album, qualityFor, exclude = alreadyTried)
+        if (network != null) return network
+        return fallbackByTitle(mediaId, title, artist, source, qualityFor, alreadyTried = alreadyTried + source)
     }
 
     /** Playable URI for a local id (MediaStore id or file path), when the file still exists. */
@@ -648,12 +810,14 @@ object StreamResolver {
         mediaId: String,
         title: String?, artist: String?,
         exclude: Source,
-        qualityFor: (Source) -> String?
+        qualityFor: (Source) -> String?,
+        alreadyTried: Set<Source> = emptySet()
     ): String? {
         val cleanTitle = title?.takeIf { it.isNotBlank() } ?: return null
+        val base = (candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct() - exclude - Source.LOCAL
         val order = com.github.nothing3963.music.network.streamSourceOrder(
-            exclude, (candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct(), candidatesEnabled
-        )
+            exclude, base, candidatesEnabled
+        ) - alreadyTried
         for (src in order) {
             try {
                 val s = sourceOrNull(src) ?: continue
@@ -778,6 +942,7 @@ class MusicService : MediaLibraryService() {
             StreamResolver.init(app, visitor.takeIf { it.isNotBlank() }, cookie.takeIf { it.isNotBlank() }, account.takeIf { it.isNotBlank() })
             StreamResolver.applyProxyFromPrefs(this@MusicService)
             StreamResolver.refreshConfigFromPrefs(this@MusicService)
+            StreamResolver.loadTodayCounts(this@MusicService)
             EqualizerManager.load(this@MusicService)
             withContext(Dispatchers.Main) { player?.let { EqualizerManager.applyTo(it.audioSessionId) } }
             stopOnTaskClearVolatile = Prefs.readAsync(this@MusicService, Settings.StopMusicOnTaskClear, false)
@@ -897,6 +1062,60 @@ class MusicService : MediaLibraryService() {
                     }
 
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                        // Random mode: intercept AUTO advances BEFORE the
+                        // rebuild below, while the previous index is still
+                        // current — after a rebuild the timeline's natural
+                        // successor becomes current, is outside the snapshot,
+                        // and nextPositionAfter would misread it as "not the
+                        // tail" (it falls back to the snapshot head). The
+                        // snapshot successor of the *previous* song is the
+                        // order; at the batch tail a fresh batch is generated
+                        // (off-thread today-count refresh first) and playback
+                        // jumps to its second entry, the just-finished song
+                        // re-pinned at the new head. The seek below lands as a
+                        // SEEK transition, so flushing/recording happens for
+                        // the real next song only (as with pending-next).
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                            item != null &&
+                            StreamResolver.randomMode.value &&
+                            this@MusicService.player?.repeatMode != Player.REPEAT_MODE_ONE &&
+                            this@MusicService.player?.shuffleModeEnabled != true
+                        ) {
+                            val p = this@MusicService.player
+                            if (p != null) {
+                                val prev = lastMediaId?.let { pid ->
+                                    (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == pid }
+                                }
+                                val view = StreamResolver.queueView.value
+                                val next = if (prev != null) view.nextPositionAfter(prev) else -1
+                                if (next >= 0 && next != prev) {
+                                    p.seekTo(next, 0L)
+                                    p.play()
+                                    return
+                                }
+                                // Batch tail (or previous song outside the
+                                // snapshot): regenerate, then continue.
+                                scope.launch {
+                                    StreamResolver.loadTodayCounts(this@MusicService)
+                                    withContext(Dispatchers.Main) {
+                                        val pp = this@MusicService.player ?: return@withContext
+                                        if (!StreamResolver.randomMode.value) return@withContext
+                                        val anchor = pp.currentMediaItemIndex
+                                        val order = StreamResolver.generateRandomBatch(pp, anchor)
+                                        if (order == null) return@withContext
+                                        if (order.size > 1) {
+                                            pp.seekTo(order[1], 0L)
+                                        } else {
+                                            pp.seekTo(anchor, 0L)
+                                        }
+                                        pp.play()
+                                        StreamResolver.rebuildQueueView(pp)
+                                        saveQueue()
+                                    }
+                                }
+                                return
+                            }
+                        }
                         StreamResolver.rebuildQueueView(this@MusicService.player)
                         // Auto-advance onto a parked (source-off) item: jump
                         // to the next visible one, or to the last visible
@@ -942,7 +1161,16 @@ class MusicService : MediaLibraryService() {
                                 com.github.nothing3963.music.db.splitArtistNames(meta.artist?.toString()).firstOrNull(),
                                 meta.albumTitle?.toString()
                             )
-                            scope.launch { currentEventId = recordEvent(mid, meta) }
+                        scope.launch {
+                            val newId = recordEvent(mid, meta)
+                            currentEventId = newId
+                            if (newId != null && currentSongKey != null) {
+                                val key = currentSongKey!!
+                                if (StreamResolver.todayCountsDayStart == StreamResolver.startOfToday()) {
+                                    StreamResolver.todayCounts?.merge(key, 1) { old, inc -> old + inc }
+                                }
+                            }
+                        }
                         }
                         saveQueue()
                         scheduleArtworkEnrichment()
@@ -1045,9 +1273,71 @@ class MusicService : MediaLibraryService() {
         }
     }
 
-    /** Rebuilds the playback-visibility view from the live player (main thread). */
+    /** Rebuilds the playback-visibility view from the live player.
+     *  The player is bound to the main thread (built in onCreate without a
+     *  custom playback looper), so any caller off the main thread (e.g.
+     *  updateSourceConfig reached from Dispatchers.IO via refreshSourceConfig)
+     *  must hop back, or touching the player throws
+     *  CalledFromWrongThreadException and crashes the process. */
     fun rebuildQueueView() {
-        StreamResolver.rebuildQueueView(player)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            StreamResolver.rebuildQueueView(player)
+        } else {
+            Handler(Looper.getMainLooper()).post { StreamResolver.rebuildQueueView(player) }
+        }
+    }
+
+    /**
+     * Manual next/previous in random mode, following the invisible
+     * snapshot's positions. Off the batch tail the next snapshot entry
+     * plays (forward) or the previous one (backward); forward at the
+     * tail regenerates a fresh batch off-thread (with refreshed today
+     * counts) and seeks to its second entry — the current song is
+     * re-pinned at the new head, so it never replays from a manual next
+     * (a single-entry batch replays the same song instead). Backward at
+     * the head is a no-op. Must be called on the main thread (the
+     * Compose skip buttons already are).
+     */
+    fun seekInRandom(direction: Int) {
+        val p = player ?: return
+        if (p.mediaItemCount == 0) return
+        StreamResolver.rebuildQueueView(p)
+        val cur = p.currentMediaItemIndex
+        val view = StreamResolver.queueView.value
+        if (direction < 0) {
+            val target = view.prevPositionBefore(cur)
+            if (target >= 0 && target != cur) {
+                p.seekTo(target, 0L)
+                p.play()
+            }
+            return
+        }
+        val next = view.nextPositionAfter(cur)
+        if (next >= 0 && next != cur) {
+            p.seekTo(next, 0L)
+            p.play()
+            return
+        }
+        // Batch tail: refresh today's counts off-thread, then regenerate
+        // anchored at the current song and jump to the new second entry.
+        scope.launch {
+            StreamResolver.loadTodayCounts(this@MusicService)
+            withContext(Dispatchers.Main) {
+                val pp = player ?: return@withContext
+                if (!StreamResolver.randomMode.value) return@withContext
+                val anchor = pp.currentMediaItemIndex
+                val order = StreamResolver.generateRandomBatch(pp, anchor)
+                if (order == null) return@withContext
+                if (order.size > 1) {
+                    pp.seekTo(order[1], 0L)
+                } else {
+                    pp.seekTo(anchor, 0L)
+                }
+                pp.play()
+                StreamResolver.rebuildQueueView(pp)
+                saveQueue()
+            }
+        }
     }
 
     /** Raises the audio cache cap immediately; shrinkages apply from next launch. */
@@ -1433,7 +1723,8 @@ class MusicService : MediaLibraryService() {
                         )
                     }
             }
-            return db.eventDao().insert(DbEvent(songId = dbKey, timestamp = now, playTime = 0L))
+            val inserted = db.eventDao().insert(DbEvent(songId = dbKey, timestamp = now, playTime = 0L))
+            return inserted
         } catch (e: Exception) {
             Timber.w(e, "recordEvent failed")
             return null
@@ -1472,16 +1763,17 @@ class MusicService : MediaLibraryService() {
             o.put("index", i)
             arr.put(o)
         }
-        val root = JSONObject()
-        root.put("items", arr)
-        root.put("index", if (p.mediaItemCount > 0) p.currentMediaItemIndex else 0)
-        root.put("position", p.currentPosition)
-        root.put("shuffle", p.shuffleModeEnabled)
-        root.put("repeat", p.repeatMode)
-        return root.toString()
-    }
+            val root = JSONObject()
+            root.put("items", arr)
+            root.put("index", if (p.mediaItemCount > 0) p.currentMediaItemIndex else 0)
+            root.put("position", p.currentPosition)
+            root.put("shuffle", p.shuffleModeEnabled)
+            root.put("repeat", p.repeatMode)
+            root.put("randomMode", StreamResolver.randomMode.value)
+            return root.toString()
+        }
 
-    fun refreshNotificationIcon() {
+        fun refreshNotificationIcon() {
         notifProvider?.setSmallIcon(StreamResolver.notificationIconRes)
         // triggerNotificationUpdate must run on the application (main) thread;
         // callers may be on IO/background threads.
@@ -1517,13 +1809,20 @@ class MusicService : MediaLibraryService() {
                     )
                 }
                 val idx = root.optInt("index", 0).coerceIn(0, items.lastIndex)
-                val pos = root.optLong("position", 0L)
-                // ExoPlayer must be touched from the application thread.
-                withContext(Dispatchers.Main) {
-                    p.setMediaItems(items, idx, pos)
-                    p.shuffleModeEnabled = root.optBoolean("shuffle", false)
-                    p.repeatMode = root.optInt("repeat", Player.REPEAT_MODE_OFF)
-                    p.prepare()
+        val pos = root.optLong("position", 0L)
+        // ExoPlayer must be touched from the application thread.
+        withContext(Dispatchers.Main) {
+            val random = root.optBoolean("randomMode", false)
+            if (random) {
+                StreamResolver.randomMode.value = true
+                StreamResolver.randomSnapshot = null
+                StreamResolver.randomSnapshotMediaIds = null
+            }
+            p.setMediaItems(items, idx, pos)
+            p.shuffleModeEnabled = root.optBoolean("shuffle", false)
+            p.repeatMode = root.optInt("repeat", Player.REPEAT_MODE_OFF)
+            if (random) p.repeatMode = Player.REPEAT_MODE_OFF
+            p.prepare()
                     // Resume playback from the last position when the app reopens.
                     p.play()
                     scheduleArtworkEnrichment()

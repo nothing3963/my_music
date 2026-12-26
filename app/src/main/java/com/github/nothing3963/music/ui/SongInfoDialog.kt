@@ -27,6 +27,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -53,6 +54,11 @@ import com.github.nothing3963.music.models.AlbumInfo
 import com.github.nothing3963.music.models.SongItem
 import com.github.nothing3963.music.models.Source
 import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
+import com.github.nothing3963.music.network.LYRICS_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.PublicLyricsSource
+import com.github.nothing3963.music.network.formatPublicLyrics
+import com.github.nothing3963.music.network.parsePublicLyricsEnabled
+import com.github.nothing3963.music.network.parsePublicLyricsOrder
 import com.github.nothing3963.music.playback.StreamResolver
 import com.github.nothing3963.music.utils.Prefs
 import com.github.nothing3963.music.vm.AppViewModel
@@ -62,6 +68,10 @@ import com.github.nothing3963.music.vm.ensureSourceInfo
 import com.github.nothing3963.music.vm.findLocalMediaId
 import com.github.nothing3963.music.vm.libraryRowFor
 import com.github.nothing3963.music.vm.refreshSongInfo
+import com.github.nothing3963.music.vm.setSongDefaultSource
+import com.github.nothing3963.music.vm.invalidateLyrics
+import com.github.nothing3963.music.vm.setLyricsSource
+import com.github.nothing3963.music.vm.setLyricsOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +92,16 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
     var refreshing by remember { mutableStateOf(false) }
     var infoRefreshTick by remember { mutableIntStateOf(0) }
     var showAlbumDialog by remember { mutableStateOf(false) }
+    var showDefaultSourceSheet by remember { mutableStateOf(false) }
+    var showLyricsSourceSheet by remember { mutableStateOf(false) }
+    var showLyricsOffsetSheet by remember { mutableStateOf(false) }
+    val publicLyricsMasterOn by Prefs.flow(ctx, Settings.PublicLyricsMasterEnabled, true).collectAsState(initial = true)
+    val publicLyricsEnabledRaw by Prefs.flowNullable(ctx, Settings.PublicLyricsEnabled).collectAsState(initial = null)
+    val publicLyricsEnabled = if (publicLyricsMasterOn) parsePublicLyricsEnabled(publicLyricsEnabledRaw) else emptySet()
+    val publicLyricsOrderRaw by Prefs.flow(ctx, Settings.PublicLyricsOrder, formatPublicLyrics(PublicLyricsSource.DEFAULT_ORDER)).collectAsState(initial = formatPublicLyrics(PublicLyricsSource.DEFAULT_ORDER))
+    val publicLyricsOrder = parsePublicLyricsOrder(publicLyricsOrderRaw)
+    val defaultSourceOneStr = stringResource(R.string.default_source_set_one)
+    val noDefaultSourceStr = stringResource(R.string.no_default_source_available)
     val albumInfo by produceState<AlbumInfo?>(null, showAlbumDialog, dbSong) {
         value = if (showAlbumDialog && sourcesMasterOn) vm.albumInfoFor(item) else null
     }
@@ -238,7 +258,10 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
         ),
         R.string.field_play_time to fmtDuration((dbSong?.totalPlayTime ?: 0L) / 1000),
         R.string.field_added to addedText,
-        R.string.field_download to dlText
+        R.string.field_download to dlText,
+        R.string.field_lyrics_source to lyricsSourceLabel(dbSong?.lyricsSource),
+        R.string.field_lyrics_offset to String.format(Locale.US, "%+d ms", dbSong?.lyricsOffsetMs ?: 0),
+        R.string.field_default_source to (dbSong?.defaultSource?.let { Source.fromStoredId(it) }?.let { if (it == Source.LOCAL) stringResource(R.string.src_local) else sourceLabel(it) } ?: stringResource(R.string.default_source_auto))
     )
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -366,6 +389,21 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
                                             }
                                         }
                                     }
+                                    labelRes == R.string.field_default_source -> Modifier.clickable {
+                                        if (dbSong != null && sourcesMasterOn) {
+                                            if (effectiveTabSources.isEmpty()) {
+                                                Toast.makeText(ctx, noDefaultSourceStr, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                showDefaultSourceSheet = true
+                                            }
+                                        }
+                                    }
+                                    labelRes == R.string.field_lyrics_source -> Modifier.clickable {
+                                        if (dbSong != null) showLyricsSourceSheet = true
+                                    }
+                                    labelRes == R.string.field_lyrics_offset -> Modifier.clickable {
+                                        if (dbSong != null) showLyricsOffsetSheet = true
+                                    }
                                     isArtistRow -> Modifier.clickable {
                                         onDismiss()
                                         val src = activeSource ?: item.source
@@ -380,7 +418,7 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
                                 }
                             ),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isAlbumRow || isArtistRow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            color = if (isAlbumRow || isArtistRow || labelRes == R.string.field_lyrics_source || labelRes == R.string.field_lyrics_offset || labelRes == R.string.field_default_source) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -423,6 +461,155 @@ fun SongInfoDialog(vm: AppViewModel, item: SongItem, onDismiss: () -> Unit, onOp
             loading = true,
             onDismiss = { showAlbumDialog = false }
         )
+    }
+    if (showDefaultSourceSheet) {
+        val songId = dbSong?.id
+        val current = dbSong?.defaultSource?.let { Source.fromStoredId(it) }
+        AlertDialog(
+            onDismissRequest = { showDefaultSourceSheet = false },
+            title = { Text(stringResource(R.string.field_default_source)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            showDefaultSourceSheet = false
+                            if (songId != null) scope.launch(Dispatchers.IO) {
+                                vm.setSongDefaultSource(songId, null)
+                                withContext(Dispatchers.Main) { Toast.makeText(ctx, defaultSourceOneStr, Toast.LENGTH_SHORT).show() }
+                            }
+                        }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.default_source_auto), Modifier.weight(1f))
+                        if (current == null) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    // Disabled/unloaded sources are not default-source targets.
+                    effectiveTabSources.filter { it == Source.LOCAL || StreamResolver.isSourceLoaded(it) }.forEach { src ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                showDefaultSourceSheet = false
+                                if (songId != null) scope.launch(Dispatchers.IO) {
+                                    vm.setSongDefaultSource(songId, src)
+                                    withContext(Dispatchers.Main) { Toast.makeText(ctx, defaultSourceOneStr, Toast.LENGTH_SHORT).show() }
+                                }
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (src == Source.LOCAL) stringResource(R.string.src_local) else sourceLabel(src), Modifier.weight(1f))
+                            if (current == src) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showDefaultSourceSheet = false }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+    if (showLyricsSourceSheet) {
+        val songId = dbSong?.id
+        val current = dbSong?.lyricsSource?.trim()?.uppercase()
+        val autoLabel = stringResource(R.string.lyrics_source_auto)
+        val lrcLibLabel = stringResource(R.string.lyrics_source_lrclib)
+        val amllLabel = stringResource(R.string.lyrics_source_amll)
+        val karalyrLabel = stringResource(R.string.lyrics_source_karalyr)
+        val lastWaveLabel = stringResource(R.string.lyrics_source_lastwave)
+        val lrcmuxLabel = stringResource(R.string.lyrics_source_lrcmux)
+        val options = buildList {
+            add("AUTO" to autoLabel)
+            for (lib in publicLyricsOrder) {
+                if (lib !in publicLyricsEnabled) continue
+                when (lib) {
+                    PublicLyricsSource.AMLL -> add(lib.name to amllLabel)
+                    PublicLyricsSource.KARALYR -> add(lib.name to karalyrLabel)
+                    PublicLyricsSource.LASTWAVE -> add(lib.name to lastWaveLabel)
+                    PublicLyricsSource.LRCMUX -> add(lib.name to lrcmuxLabel)
+                    PublicLyricsSource.LRCLIB -> add(lib.name to lrcLibLabel)
+                }
+            }
+            // Candidate sources in the user's candidate order (including the
+            // song's own source at its candidate position).
+            val candidateOrder = (StreamResolver.candidateOrder + DEFAULT_CANDIDATE_ORDER).distinct()
+            for (cand in listOfNotNull(item.source.takeIf { it in LYRICS_CAPABLE_SOURCES }) + candidateOrder) {
+                if (cand == Source.LOCAL || cand !in LYRICS_CAPABLE_SOURCES) continue
+                add(cand.storedId to sourceLabel(cand))
+            }
+        }.distinctBy { it.first.uppercase() }
+        AlertDialog(
+            onDismissRequest = { showLyricsSourceSheet = false },
+            title = { Text(stringResource(R.string.pick_lyrics_source)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    options.forEach { (value, label) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                showLyricsSourceSheet = false
+                                if (songId != null) scope.launch(Dispatchers.IO) {
+                                    // Picking AUTO clears the cached binding so the
+                                    // automatic chain re-resolves instead of reusing
+                                    // the timeline a previous pick left behind.
+                                    if (value.equals("AUTO", ignoreCase = true)) {
+                                        vm.invalidateLyrics(item.mediaId())
+                                    }
+                                    vm.setLyricsSource(songId, value)
+                                }
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, Modifier.weight(1f))
+                            val sel = if (current.isNullOrEmpty() || current == "AUTO") "AUTO" else current
+                            if (sel == value.uppercase()) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLyricsSourceSheet = false }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+    if (showLyricsOffsetSheet) {
+        val songId = dbSong?.id
+        var draft by remember(dbSong?.id, showLyricsOffsetSheet) { mutableIntStateOf(dbSong?.lyricsOffsetMs ?: 0) }
+        AlertDialog(
+            onDismissRequest = { showLyricsOffsetSheet = false },
+            title = { Text(stringResource(R.string.pick_lyrics_offset)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.lyrics_offset_ms_fmt, String.format(Locale.US, "%+d", draft)))
+                    Slider(
+                        value = draft.toFloat(),
+                        onValueChange = { v ->
+                            draft = v.toInt()
+                            if (songId != null) scope.launch(Dispatchers.IO) {
+                                vm.setLyricsOffset(songId, draft)
+                            }
+                        },
+                        valueRange = -30000f..30000f,
+                        steps = 119
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLyricsOffsetSheet = false }) { Text(stringResource(R.string.done_btn)) } },
+            dismissButton = {
+                TextButton(onClick = {
+                    draft = 0
+                    if (songId != null) scope.launch(Dispatchers.IO) {
+                        vm.setLyricsOffset(songId, 0)
+                    }
+                }) { Text(stringResource(R.string.reset_btn)) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun lyricsSourceLabel(stored: String?): String {
+    val key = stored?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+    return when (key) {
+        null, "AUTO" -> stringResource(R.string.lyrics_source_auto)
+        "LRCLIB" -> stringResource(R.string.lyrics_source_lrclib)
+        "AMLL" -> stringResource(R.string.lyrics_source_amll)
+        "KARALYR" -> stringResource(R.string.lyrics_source_karalyr)
+        "LASTWAVE" -> stringResource(R.string.lyrics_source_lastwave)
+        "LRCMUX" -> stringResource(R.string.lyrics_source_lrcmux)
+        else -> Source.fromStoredId(key)?.let { sourceLabel(it) } ?: key
     }
 }
 

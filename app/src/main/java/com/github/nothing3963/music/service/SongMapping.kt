@@ -9,7 +9,8 @@ import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
 
 /** DB row -> UI item: pick the display source from the merged source ids. */
 fun Song.toItemLocal(): SongItem {
-    val picked = pickSourceArtistId(sourceIds, DEFAULT_CANDIDATE_ORDER + Source.LOCAL)
+    val preferred = defaultSource?.let { Source.fromStoredId(it) }
+    val picked = pickSourceArtistId(sourceIds, listOfNotNull(preferred) + DEFAULT_CANDIDATE_ORDER + Source.LOCAL)
     val (src, rawId) = picked ?: ((if (id.isNotEmpty() && id.all { it.isDigit() }) Source.KUWO else Source.YOUTUBE) to id)
     return SongItem(
         id = rawId, title = title, duration = duration, thumbnailUrl = thumbnailUrl,

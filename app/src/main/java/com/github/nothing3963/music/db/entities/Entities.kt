@@ -26,7 +26,13 @@ data class Song(
     val createDate: Long = System.currentTimeMillis(),
     val modifyDate: Long = System.currentTimeMillis(),
     /** Per-source raw ids for playback, JSON: {"KUWO":"123","YOUTUBE":"vid"}. */
-    val sourceIds: String = "{}"
+    val sourceIds: String = "{}",
+    /** User-picked default playback source (Source.name), or null for the automatic candidate order. */
+    val defaultSource: String? = null,
+    /** User-picked lyrics provider (stored id, e.g. "KUGOU"/"LRCLIB"), or null for AUTO. */
+    val lyricsSource: String? = null,
+    /** Per-song lyrics-vs-audio offset in ms (positive delays lyrics), 0 = none. */
+    val lyricsOffsetMs: Int = 0
 )
 
 @Entity(tableName = "artist")

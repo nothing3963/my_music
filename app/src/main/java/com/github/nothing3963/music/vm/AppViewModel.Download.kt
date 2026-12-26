@@ -37,6 +37,12 @@ suspend fun AppViewModel.syncPlaylist(playlistId: String): Int = playlists.syncP
 
 suspend fun AppViewModel.fetchLyrics(item: SongItem, sourceOverride: String? = null): ParsedLyrics? = lyricsSvc.fetchLyrics(item, sourceOverride)
 
+/** Shared/deduped lyrics load for the full player + mini bar (see [LyricsService.loadLyrics]). */
+suspend fun AppViewModel.loadLyrics(item: SongItem, sourceOverride: String? = null): ParsedLyrics? = lyricsSvc.loadLyrics(item, sourceOverride)
+
+/** Drops cached lyric timelines for [mediaId] (explicit AUTO re-pick re-resolves from scratch). */
+fun AppViewModel.invalidateLyrics(mediaId: String) = lyricsSvc.invalidateLyrics(mediaId)
+
 fun AppViewModel.download(
     item: SongItem,
     confirmConflict: suspend (String) -> AppViewModel.DownloadConflictAction = { AppViewModel.DownloadConflictAction.Rename() },
@@ -88,7 +94,12 @@ internal fun <T> AppViewModel.runBlockingPref(key: Preferences.Key<T>, default: 
 
 suspend fun AppViewModel.renamePlaylist(playlistId: String, newName: String) = playlists.renamePlaylist(playlistId, newName)
 
+/** Detaches a saved online playlist from its remote origin, making it fully local. */
+suspend fun AppViewModel.detachPlaylistOrigin(playlistId: String) = playlists.detachPlaylistOrigin(playlistId)
+
 suspend fun AppViewModel.removeSongFromPlaylist(playlistId: String, item: SongItem) = playlists.removeSongFromPlaylist(playlistId, item)
+
+suspend fun AppViewModel.reorderPlaylist(playlistId: String, orderedSongIds: List<String>) = playlists.reorderPlaylist(playlistId, orderedSongIds)
 
 suspend fun AppViewModel.createPlaylist(
     name: String,

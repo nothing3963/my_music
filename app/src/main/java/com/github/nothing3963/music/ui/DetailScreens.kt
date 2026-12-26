@@ -3,6 +3,7 @@ package com.github.nothing3963.music.ui
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
@@ -41,20 +43,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import coil3.compose.AsyncImage
@@ -79,6 +88,7 @@ import com.github.nothing3963.music.vm.artistDetail
 import com.github.nothing3963.music.vm.artistSongsPage
 import com.github.nothing3963.music.vm.playlistDetail
 import com.github.nothing3963.music.vm.rankingSongs
+import com.github.nothing3963.music.vm.reorderPlaylist
 import com.github.nothing3963.music.vm.removeSongFromPlaylist
 import com.github.nothing3963.music.vm.renamePlaylist
 import com.github.nothing3963.music.vm.saveSongs
@@ -98,12 +108,15 @@ fun OrigDetailScreen(
     origin: Pair<Source, String>? = null,
     hideSaveAsLocal: Boolean = false,
     syncPlaylistId: String? = null,
+    detachPlaylistId: String? = null,
     coverUrl: String? = null,
     overflowExtra: (() -> Unit)? = null,
     overflowExtraLabelRes: Int = R.string.add_artist_blacklist,
     onEditTitle: (() -> Unit)? = null,
     onRemoveSongFromPlaylist: ((SongItem) -> Unit)? = null,
     filterable: Boolean = false,
+    /** Library playlist: enable "set all default source" bulk action. */
+    playlistDefaultSourceId: String? = null,
     /** When the list is paginated, fetch all pages before batch actions. */
     onExpandAll: (suspend () -> List<SongItem>)? = null,
     /** Manual "fetch all pages" action, shown left of the filter button on paged screens. */
@@ -116,14 +129,26 @@ fun OrigDetailScreen(
     /** Bumped after every page request, even when a page adds no new songs, to continue auto-loading. */
     loadMoreEpoch: Int = 0,
     /** Opened from a library list / local playlist / queue: album links stay inside the library. */
-    libraryContext: Boolean = false
+    libraryContext: Boolean = false,
+    /** Library playlist: drag-handle reorder callback with the full new order. Null disables dragging. */
+    onReorderSongs: ((List<SongItem>) -> Unit)? = null
 ) {
     var selectedKey by remember { mutableStateOf<String?>(null) }
     var infoSongItem by remember { mutableStateOf<SongItem?>(null) }
     var filtering by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     val query = filter.trim()
-    val visibleSongs = if (query.isBlank()) songs else songs.filter { songMatches(it, query) }
+    // Drag-reorder (library playlists only): local preview copy while
+    // dragging; persisted once on drag end. Disabled while filtering --
+    // a filtered subset dragged back would corrupt the full order.
+    var dragOrder by remember { mutableStateOf<List<SongItem>?>(null) }
+    var dragIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val dragEnabled = onReorderSongs != null && query.isBlank()
+    val currentDragOrder by rememberUpdatedState(dragOrder)
+    val density = LocalDensity.current
+    val dragItemHeightPx = with(density) { 68.dp.toPx() }
+    val visibleSongs = if (query.isBlank()) (dragOrder ?: songs) else songs.filter { songMatches(it, query) }
     val listState = rememberLazyListState()
     val wideColumns = LocalWindowAdaptive.current.songListColumns
     val adaptive = LocalWindowAdaptive.current
@@ -205,6 +230,8 @@ fun OrigDetailScreen(
                             origin = origin,
                             hideSaveAsLocal = hideSaveAsLocal,
                             syncPlaylistId = syncPlaylistId,
+                            detachPlaylistId = detachPlaylistId,
+                            playlistDefaultSourceId = playlistDefaultSourceId,
                             coverUrl = coverUrl,
                             filterActive = filtering,
                             onToggleFilter = if (filterable && songs.isNotEmpty()) {
@@ -250,18 +277,61 @@ fun OrigDetailScreen(
                         Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_results)) }
                     }
                 } else {
-                    itemsIndexed(visibleSongs) { i, item ->
-                        OrigSongRow(
-                            item, vm, controller, SongRowVariant.Play, SUB_ARTIST_ALBUM,
-                            onClick = {
-                                val mid = item.mediaId()
-                                if (selectedKey == mid) infoSongItem = item else selectedKey = mid
-                            },
-                            onOpen = onOpen,
-                            selected = selectedKey == item.mediaId(),
-                            onRemoveFromPlaylist = onRemoveSongFromPlaylist?.let { cb -> { cb(item) } },
-                            libraryContext = libraryContext
-                        )
+                    itemsIndexed(visibleSongs, key = { _, it -> if (dragEnabled) com.github.nothing3963.music.db.dbKeyOf(it) else it.mediaId() }) { i, item ->
+                        Box(
+                            Modifier.fillMaxWidth().then(
+                                if (dragIndex == i) Modifier.offset { IntOffset(0, dragOffsetY.toInt()) }.zIndex(1f)
+                                else Modifier
+                            ).then(if (dragIndex == i) Modifier.alpha(0.7f) else Modifier)
+                        ) {
+                            OrigSongRow(
+                                item, vm, controller, SongRowVariant.Play, SUB_ARTIST_ALBUM,
+                                onClick = {
+                                    val mid = item.mediaId()
+                                    if (selectedKey == mid) infoSongItem = item else selectedKey = mid
+                                },
+                                onOpen = onOpen,
+                                selected = selectedKey == item.mediaId(),
+                                onRemoveFromPlaylist = onRemoveSongFromPlaylist?.let { cb -> { cb(item) } },
+                                libraryContext = libraryContext,
+                                // 68dp rows keep the drag step math exact (same as queue).
+                                compact = false,
+                                showDragHandle = dragEnabled,
+                                dragHandleModifier = if (!dragEnabled) Modifier else Modifier.pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            val src = dragOrder ?: songs
+                                            dragOrder = src.toMutableList()
+                                            dragIndex = i
+                                            dragOffsetY = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            val cur = dragIndex
+                                            val list = currentDragOrder
+                                            if (cur != null && list != null) {
+                                                dragOffsetY += dragAmount.y
+                                                val target = (cur + (dragOffsetY / dragItemHeightPx).let { kotlin.math.round(it).toInt() })
+                                                    .coerceIn(0, list.lastIndex)
+                                                if (target != cur) {
+                                                    val newList = list.toMutableList()
+                                                    val moved = newList.removeAt(cur)
+                                                    newList.add(target, moved)
+                                                    dragOrder = newList
+                                                    dragIndex = target
+                                                    dragOffsetY -= (target - cur) * dragItemHeightPx
+                                                }
+                                            }
+                                            change.consume()
+                                        },
+                                        onDragEnd = {
+                                            onReorderSongs?.invoke(currentDragOrder ?: songs)
+                                            dragOrder = null; dragIndex = null; dragOffsetY = 0f
+                                        },
+                                        onDragCancel = { dragOrder = null; dragIndex = null; dragOffsetY = 0f }
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
                 // Bottom shows only the loading spinner; manual load-more is the icon in the action row.
@@ -315,7 +385,7 @@ fun OrigDetailScreen(
         }
         if (songs.isNotEmpty() || overflowExtra != null) {
             item {
-                Box(Modifier.padding(horizontal = 16.dp)) {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
                     ListActionRow(
                         songs, saveTitle, vm, controller,
                         overflowExtra = overflowExtra,
@@ -323,6 +393,8 @@ fun OrigDetailScreen(
                         origin = origin,
                         hideSaveAsLocal = hideSaveAsLocal,
                         syncPlaylistId = syncPlaylistId,
+                        detachPlaylistId = detachPlaylistId,
+                        playlistDefaultSourceId = playlistDefaultSourceId,
                         coverUrl = coverUrl,
                         filterActive = filtering,
                         onToggleFilter = if (filterable && songs.isNotEmpty()) {
@@ -368,18 +440,61 @@ fun OrigDetailScreen(
                 Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_results)) }
             }
         } else {
-            itemsIndexed(visibleSongs) { i, item ->
-                OrigSongRow(
-                    item, vm, controller, SongRowVariant.Play, SUB_ARTIST_ALBUM,
-                    onClick = {
-                        val mid = item.mediaId()
-                        if (selectedKey == mid) infoSongItem = item else selectedKey = mid
-                    },
-                    onOpen = onOpen,
-                    selected = selectedKey == item.mediaId(),
-                    onRemoveFromPlaylist = onRemoveSongFromPlaylist?.let { cb -> { cb(item) } },
-                    libraryContext = libraryContext
-                )
+            itemsIndexed(visibleSongs, key = { _, it -> if (dragEnabled) com.github.nothing3963.music.db.dbKeyOf(it) else it.mediaId() }) { i, item ->
+                Box(
+                    Modifier.fillMaxWidth().then(
+                        if (dragIndex == i) Modifier.offset { IntOffset(0, dragOffsetY.toInt()) }.zIndex(1f)
+                        else Modifier
+                    ).then(if (dragIndex == i) Modifier.alpha(0.7f) else Modifier)
+                ) {
+                    OrigSongRow(
+                        item, vm, controller, SongRowVariant.Play, SUB_ARTIST_ALBUM,
+                        onClick = {
+                            val mid = item.mediaId()
+                            if (selectedKey == mid) infoSongItem = item else selectedKey = mid
+                        },
+                        onOpen = onOpen,
+                        selected = selectedKey == item.mediaId(),
+                        onRemoveFromPlaylist = onRemoveSongFromPlaylist?.let { cb -> { cb(item) } },
+                        libraryContext = libraryContext,
+                        // 68dp rows keep the drag step math exact (same as queue).
+                        compact = false,
+                        showDragHandle = dragEnabled,
+                        dragHandleModifier = if (!dragEnabled) Modifier else Modifier.pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    val src = dragOrder ?: songs
+                                    dragOrder = src.toMutableList()
+                                    dragIndex = i
+                                    dragOffsetY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    val cur = dragIndex
+                                    val list = currentDragOrder
+                                    if (cur != null && list != null) {
+                                        dragOffsetY += dragAmount.y
+                                        val target = (cur + (dragOffsetY / dragItemHeightPx).let { kotlin.math.round(it).toInt() })
+                                            .coerceIn(0, list.lastIndex)
+                                        if (target != cur) {
+                                            val newList = list.toMutableList()
+                                            val moved = newList.removeAt(cur)
+                                            newList.add(target, moved)
+                                            dragOrder = newList
+                                            dragIndex = target
+                                            dragOffsetY -= (target - cur) * dragItemHeightPx
+                                        }
+                                    }
+                                    change.consume()
+                                },
+                                onDragEnd = {
+                                    onReorderSongs?.invoke(currentDragOrder ?: songs)
+                                    dragOrder = null; dragIndex = null; dragOffsetY = 0f
+                                },
+                                onDragCancel = { dragOrder = null; dragIndex = null; dragOffsetY = 0f }
+                            )
+                        }
+                    )
+                }
             }
         }
         // Bottom shows only the loading spinner; manual load-more is the icon in the action row.
@@ -802,6 +917,10 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
     val displayName = currentPlaylist?.name?.takeIf { it.isNotBlank() } ?: name
     val canSync = currentPlaylist?.originSource in globalEnabled.map { it.name } &&
         !currentPlaylist?.originId.isNullOrBlank()
+    // Any stored origin (even from a currently disabled source) can be
+    // detached offline; once cleared, origin label and sync disappear.
+    val hasOrigin = !currentPlaylist?.originSource.isNullOrBlank() &&
+        !currentPlaylist?.originId.isNullOrBlank()
     val originLabel = sourceLabelOf(currentPlaylist?.originSource)
     OrigDetailScreen(
         vm, controller,
@@ -817,6 +936,8 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
         saveTitle = displayName,
         hideSaveAsLocal = true,
         syncPlaylistId = playlistId.takeIf { canSync },
+        detachPlaylistId = playlistId.takeIf { hasOrigin },
+        playlistDefaultSourceId = playlistId,
         overflowExtra = { showAddSongs = true },
         overflowExtraLabelRes = R.string.add_songs_to_playlist,
         onEditTitle = { showRename = true },
@@ -824,7 +945,15 @@ fun DbPlaylistScreen(vm: AppViewModel, playlistId: String, name: String, control
             scope.launch(Dispatchers.IO) { vm.removeSongFromPlaylist(playlistId, item) }
         },
         filterable = true,
-        libraryContext = true
+        libraryContext = true,
+        // Reorder the full membership list; with the master switch off the
+        // list is a local-only subset, so dragging there would scramble the
+        // hidden songs' relative order.
+        onReorderSongs = if (sourcesMasterOn) { ordered ->
+            scope.launch(Dispatchers.IO) {
+                vm.reorderPlaylist(playlistId, ordered.map { com.github.nothing3963.music.db.dbKeyOf(it) })
+            }
+        } else null
     )
     if (showRename) {
         var draft by remember(displayName) { mutableStateOf(displayName) }

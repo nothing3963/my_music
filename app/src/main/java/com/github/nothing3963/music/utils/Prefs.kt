@@ -19,10 +19,18 @@ object Prefs {
     suspend fun <T> readAsync(context: Context, key: Preferences.Key<T>, default: T): T =
         context.dataStore.data.first()[key] ?: default
 
+    /** Nullable read: absent key -> null instead of a default value. */
+    suspend fun <T> readNullableAsync(context: Context, key: Preferences.Key<T>): T? =
+        context.dataStore.data.first()[key]
+
     suspend fun <T> write(context: Context, key: Preferences.Key<T>, value: T) {
         context.dataStore.edit { it[key] = value }
     }
 
     fun <T> flow(context: Context, key: Preferences.Key<T>, default: T): Flow<T> =
         context.dataStore.data.map { it[key] ?: default }
+
+    /** Nullable flow: absent key -> null instead of a default value. */
+    fun <T> flowNullable(context: Context, key: Preferences.Key<T>): Flow<T?> =
+        context.dataStore.data.map { it[key] }
 }

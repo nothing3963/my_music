@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +50,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.List
@@ -82,6 +89,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -110,12 +118,17 @@ import com.github.nothing3963.music.network.DEFAULT_CANDIDATE_ORDER
 import com.github.nothing3963.music.network.DEFAULT_CATEGORIES_ENABLED_SOURCES
 import com.github.nothing3963.music.network.DEFAULT_RANKINGS_ENABLED_SOURCES
 import com.github.nothing3963.music.network.LYRICS_CAPABLE_SOURCES
+import com.github.nothing3963.music.network.PublicLyricsSource
 import com.github.nothing3963.music.network.RECOMMENDATION_CAPABLE_SOURCES
 import com.github.nothing3963.music.network.SOURCE_QUALITY_OPTIONS
 import com.github.nothing3963.music.network.SourceSession
 import com.github.nothing3963.music.network.defaultQualityFor
+import com.github.nothing3963.music.network.formatPublicLyrics
+import com.github.nothing3963.music.network.formatPublicLyricsEnabled
 import com.github.nothing3963.music.network.formatQualityMap
 import com.github.nothing3963.music.network.formatSources
+import com.github.nothing3963.music.network.parsePublicLyricsEnabled
+import com.github.nothing3963.music.network.parsePublicLyricsOrder
 import com.github.nothing3963.music.network.parseQualityMap
 import com.github.nothing3963.music.network.parseSourceOrder
 import com.github.nothing3963.music.network.parseSourceSet
@@ -144,20 +157,31 @@ import java.io.File
 import java.time.LocalDate
 
 @Composable
-internal fun SettingsScaffoldPage(title: String, onBack: () -> Unit, content: LazyListScope.() -> Unit) {
+internal fun SettingsScaffoldPage(
+    title: String,
+    onBack: () -> Unit,
+    // True when the two-pane landscape host supplies its own category rail
+    // and top-bar clearance; the detail pane then fills the remaining width
+    // without a duplicated back/title bar.
+    embedded: Boolean = false,
+    content: LazyListScope.() -> Unit
+) {
     val maxW = LocalWindowAdaptive.current.contentMaxWidth
     Column(Modifier.fillMaxSize()) {
         // Cap the top bar together with the list on wide windows: a
         // full-width bar over a centered column threw the back button and
         // title to opposite edges of a tablet.
-        if (maxW == androidx.compose.ui.unit.Dp.Unspecified) {
+        if (embedded) {
+            // No top bar: the category rail header carries the back
+            // affordance and the host shows the section title.
+        } else if (maxW == androidx.compose.ui.unit.Dp.Unspecified) {
             OrigTopBar(title, onBack)
         } else {
             Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
                 Box(Modifier.fillMaxWidth().widthIn(max = maxW)) { OrigTopBar(title, onBack) }
             }
         }
-        CenteredMaxWidth(maxW) {
+        CenteredMaxWidth(if (embedded) androidx.compose.ui.unit.Dp.Unspecified else maxW) {
             LazyColumn(Modifier.fillMaxSize()) { content() }
         }
     }
@@ -168,8 +192,103 @@ internal fun SettingsScaffoldPage(title: String, onBack: () -> Unit, content: La
 fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val publicLyricsMasterOn by Prefs.flow(ctx, Settings.PublicLyricsMasterEnabled, true)
+        .collectAsState(initial = true)
+    // Landscape two-pane: only when the expanded size class is available
+    // (width >= 840dp) and the window is landscape, so the category rail
+    // never crowds portrait phones. Narrower or portrait windows keep the
+    // single-page flow with its own top bar.
+    val adaptive = LocalWindowAdaptive.current
+    val twoPane = adaptive.isLandscape && adaptive.expanded
+    if (twoPane) {
+        var selected by remember(page) { mutableStateOf(page) }
+        val categories = listOf(
+            "appearance" to stringResource(R.string.appearance_page),
+            "player" to stringResource(R.string.player_audio_title),
+            "storage" to stringResource(R.string.storage_title),
+            "privacy" to stringResource(R.string.privacy_page),
+            "sources" to stringResource(R.string.sources)
+        )
+        val icons = mapOf(
+            "appearance" to Icons.Filled.Palette,
+            "player" to Icons.Filled.PlayArrow,
+            "storage" to Icons.Filled.List,
+            "privacy" to Icons.Filled.Shield,
+            "sources" to Icons.Filled.MusicNote
+        )
+        val selectedTitle = categories.firstOrNull { it.first == selected }?.second ?: page
+        Row(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.width(280.dp).fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { onBack() }.padding(vertical = 12.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowLeft, null, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleMedium)
+                }
+                categories.forEach { (key, label) ->
+                    val isSel = key == selected
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(
+                                if (isSel) MaterialTheme.colorScheme.primaryContainer
+                                else androidx.compose.ui.graphics.Color.Transparent,
+                                androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+                            )
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                            .clickable { selected = key }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        Icon(icons[key] ?: Icons.Filled.MusicNote, null, tint = tint, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = tint,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+            VerticalDivider(Modifier.fillMaxHeight())
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Text(
+                    selectedTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                )
+                // Force the detail to recompose under the new selection.
+                key(selected) {
+                    SettingsDetailScreen(vm, selected, onBack, embedded = true)
+                }
+            }
+        }
+        return
+    }
+    SettingsDetailScreen(vm, page, onBack, embedded = false)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsDetailScreen(
+    vm: AppViewModel,
+    page: String,
+    onBack: () -> Unit,
+    embedded: Boolean
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val publicLyricsMasterOn by Prefs.flow(ctx, Settings.PublicLyricsMasterEnabled, true)
+        .collectAsState(initial = true)
     when (page) {
-        "player" -> SettingsScaffoldPage(stringResource(R.string.player_audio_title), onBack) {
+        "player" -> SettingsScaffoldPage(stringResource(R.string.player_audio_title), onBack, embedded = embedded) {
             item { SectionHeader(stringResource(R.string.section_player)) }
             item {
                 val ultraStr = stringResource(R.string.quality_ultra)
@@ -279,9 +398,75 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                 }
             }
             item { SectionHeader(stringResource(R.string.section_lyrics)) }
-            item { BoolSetting(stringResource(R.string.enable_lrclib), null, Settings.EnableLrcLib, true, Icons.Filled.Subtitles) }
             item { BoolSetting(stringResource(R.string.show_lyrics_default), null, Settings.ShowLyrics, false, Icons.Filled.Subtitles) }
             item { BoolSetting(stringResource(R.string.translate_lyrics), null, Settings.TranslateLyrics, false, Icons.Filled.Translate) }
+            item { SectionHeader(stringResource(R.string.public_lyrics_section)) }
+            item { BoolSetting(stringResource(R.string.enable_public_lyrics), null, Settings.PublicLyricsMasterEnabled, true, Icons.Filled.Subtitles) }
+            if (publicLyricsMasterOn) {
+            item {
+                Text(
+                    stringResource(R.string.public_lyrics_order_hint),
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            item {
+                val orderRaw by Prefs.flow(ctx, Settings.PublicLyricsOrder, formatPublicLyrics(PublicLyricsSource.DEFAULT_ORDER)).collectAsState(initial = formatPublicLyrics(PublicLyricsSource.DEFAULT_ORDER))
+                val enabledRaw by Prefs.flowNullable(ctx, Settings.PublicLyricsEnabled).collectAsState(initial = null)
+                val order = parsePublicLyricsOrder(orderRaw)
+                val enabled = parsePublicLyricsEnabled(enabledRaw)
+                @Composable
+                fun libLabel(lib: PublicLyricsSource): String = when (lib) {
+                    PublicLyricsSource.AMLL -> stringResource(R.string.lyrics_source_amll)
+                    PublicLyricsSource.KARALYR -> stringResource(R.string.lyrics_source_karalyr)
+                    PublicLyricsSource.LASTWAVE -> stringResource(R.string.lyrics_source_lastwave)
+                    PublicLyricsSource.LRCMUX -> stringResource(R.string.lyrics_source_lrcmux)
+                    PublicLyricsSource.LRCLIB -> stringResource(R.string.lyrics_source_lrclib)
+                }
+                fun setOrder(newOrder: List<PublicLyricsSource>) {
+                    scope.launch(Dispatchers.IO) {
+                        Prefs.write(ctx, Settings.PublicLyricsOrder, formatPublicLyrics(newOrder))
+                    }
+                }
+                fun setEnabled(lib: PublicLyricsSource, on: Boolean) {
+                    scope.launch(Dispatchers.IO) {
+                        val cur = parsePublicLyricsEnabled(Prefs.readNullableAsync(ctx, Settings.PublicLyricsEnabled))
+                        val next = if (on) cur + lib else cur - lib
+                        Prefs.write(ctx, Settings.PublicLyricsEnabled, formatPublicLyricsEnabled(next))
+                    }
+                }
+                Column {
+                    order.forEachIndexed { idx, lib ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Subtitles, null, Modifier.size(24.dp))
+                            Spacer(Modifier.width(16.dp))
+                            Text("${idx + 1}. ${libLabel(lib)}", Modifier.weight(1f))
+                            IconButton(
+                                onClick = {
+                                    val l = order.toMutableList()
+                                    val tmp = l[idx - 1]; l[idx - 1] = l[idx]; l[idx] = tmp
+                                    setOrder(l)
+                                },
+                                enabled = idx > 0
+                            ) { Icon(Icons.Filled.KeyboardArrowUp, stringResource(R.string.move_up)) }
+                            IconButton(
+                                onClick = {
+                                    val l = order.toMutableList()
+                                    val tmp = l[idx + 1]; l[idx + 1] = l[idx]; l[idx] = tmp
+                                    setOrder(l)
+                                },
+                                enabled = idx < order.lastIndex
+                            ) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.move_down)) }
+                            Switch(checked = lib in enabled, onCheckedChange = { on -> setEnabled(lib, on) })
+                        }
+                    }
+                }
+            }
+            }
             item { SectionHeader(stringResource(R.string.section_queue)) }
             item { BoolSetting(stringResource(R.string.persistent_queue), stringResource(R.string.persistent_queue_sub), Settings.PersistentQueue, true, Icons.Filled.QueueMusic) }
             item { BoolSetting(stringResource(R.string.auto_load_more), stringResource(R.string.auto_load_more_sub), Settings.AutoLoadMore, true, Icons.Filled.PlaylistAdd) }
@@ -346,7 +531,7 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                     f.mkdirs(); f.canWrite()
                 } catch (e: Exception) { false }
             }
-            SettingsScaffoldPage(stringResource(R.string.storage_title), onBack) {
+            SettingsScaffoldPage(stringResource(R.string.storage_title), onBack, embedded = embedded) {
                 item { SectionHeader(stringResource(R.string.section_downloaded)) }
                 item { Text(stringResource(R.string.bytes_used_fmt, fmtBytesHelp(dlSize)), Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
                 item { BoolSetting(stringResource(R.string.custom_download_path_title), stringResource(R.string.custom_download_path_subtitle), Settings.UseCustomDownloadPath, false, Icons.Filled.List) }
@@ -626,7 +811,16 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                             if (uri != null) {
                                 backupBusy = true
                                 scope.launch(Dispatchers.IO) {
-                                    val result = runCatching { BackupManager.importFrom(ctx, uri, chosen) }
+                                    val result = runCatching {
+                                        BackupManager.importFrom(ctx, uri, chosen)
+                                        // Importing songs/playlists/etc. can leave
+                                        // identity/relation rows inconsistent;
+                                        // rebuild them in the same IO pass.
+                                        if (chosen.any { it != BackupManager.ImportContent.SETTINGS }) {
+                                            vm.rebuildLibraryDatabase()
+                                        }
+                                        Unit
+                                    }
                                     withContext(Dispatchers.Main) {
                                         backupBusy = false
                                         backupMsg = result.fold(
@@ -675,7 +869,7 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
         "privacy" -> {
             var confirmClearListen by remember { mutableStateOf(false) }
             var confirmClearSearch by remember { mutableStateOf(false) }
-            SettingsScaffoldPage(stringResource(R.string.privacy_page), onBack) {
+            SettingsScaffoldPage(stringResource(R.string.privacy_page), onBack, embedded = embedded) {
                 item { SectionHeader(stringResource(R.string.section_listen_history)) }
                 item { BoolSetting(stringResource(R.string.pause_listen_history), null, Settings.PauseListenHistory, false, Icons.Filled.History) }
                 item {
@@ -863,7 +1057,7 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                     vm.refreshSourceConfig()
                 }
             }
-            SettingsScaffoldPage(stringResource(R.string.sources), onBack) {
+            SettingsScaffoldPage(stringResource(R.string.sources), onBack, embedded = embedded) {
                 item {
                     Text(
                         "按音源单独设置：未单独指定音质时使用“播放”页的默认听歌/下载音质。候选顺序即搜索列表与播放回退的先后顺序。",
@@ -1146,7 +1340,7 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
             val tabSongsStr = stringResource(R.string.songs)
             val tabNowPlayingStr = stringResource(R.string.now_playing)
             val tabProfileStr = stringResource(R.string.tab_profile)
-            SettingsScaffoldPage(stringResource(R.string.appearance_page), onBack) {
+            SettingsScaffoldPage(stringResource(R.string.appearance_page), onBack, embedded = embedded) {
             item { SectionHeader(stringResource(R.string.section_theme)) }
             item { BoolSetting(stringResource(R.string.enable_dynamic_theme), null, Settings.DynamicTheme, true, Icons.Filled.Palette) }
             item {
@@ -1160,7 +1354,6 @@ fun SettingsPageScreen(vm: AppViewModel, page: String, onBack: () -> Unit) {
                 ChoiceSetting(stringResource(R.string.player_text_alignment), null, Settings.PlayerTextAlignment, "CENTER", listOf("START", "CENTER", "END"), Icons.Filled.FormatAlignCenter,
                     labelMapper = { v -> when (v) { "START" -> alignStartStr; "END" -> alignEndStr; else -> alignCenterStr } })
             }
-            item { BoolSetting(stringResource(R.string.show_lyrics_default), null, Settings.ShowLyrics, false, Icons.Filled.Subtitles) }
             item { SectionHeader(stringResource(R.string.section_orientation)) }
             item {
                 ChoiceSetting(stringResource(R.string.screen_orientation), null, Settings.ScreenOrientation, "SYSTEM", listOf("SYSTEM", "PORTRAIT", "LANDSCAPE"), Icons.Filled.ScreenRotation,

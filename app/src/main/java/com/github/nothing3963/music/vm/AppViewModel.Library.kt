@@ -54,6 +54,22 @@ suspend fun AppViewModel.isDownloaded(item: SongItem): Boolean = library.isDownl
 
 suspend fun AppViewModel.isLiked(id: String): Boolean = library.isLiked(id)
 
+/** Sets the default playback source for a library song (null = automatic order). */
+suspend fun AppViewModel.setSongDefaultSource(songId: String, source: Source?): Int =
+    library.setDefaultSource(songId, source)
+
+/** Sets the default playback source for every song in a playlist that has that source. */
+suspend fun AppViewModel.setPlaylistDefaultSource(playlistId: String, source: Source): Int =
+    library.setPlaylistDefaultSource(playlistId, source)
+
+/** Saves the per-song lyrics provider onto the library row (null/AUTO = automatic chain). */
+suspend fun AppViewModel.setLyricsSource(songId: String, provider: String?): Int =
+    library.setLyricsSource(songId, provider)
+
+/** Saves this song's lyrics-vs-audio offset (ms) onto its library row. */
+suspend fun AppViewModel.setLyricsOffset(songId: String, offsetMs: Int): Int =
+    library.setLyricsOffset(songId, offsetMs)
+
 /** Deletes all play-history events for a song (the song stays in the library). */
 suspend fun AppViewModel.removeHistory(songKey: String) = history.removeHistory(songKey)
 

@@ -69,7 +69,11 @@ class LibraryCore(
             albumArtist = firstAlbumArtist(item.albumArtist)
                 ?: existing?.albumArtist?.let { firstAlbumArtist(it) },
             releaseYear = if (item.releaseYear > 0) item.releaseYear else existing?.releaseYear ?: 0,
-            duration = if (item.duration > 0) item.duration else existing?.duration ?: item.duration
+            duration = if (item.duration > 0) item.duration else existing?.duration ?: item.duration,
+            // Per-song lyrics settings live on the library row; re-saving the
+            // song (playing it again) must not wipe them back to defaults.
+            lyricsSource = existing?.lyricsSource,
+            lyricsOffsetMs = existing?.lyricsOffsetMs ?: 0
         )
         dao.insert(song)
         val keptArtists = item.artists.filter { it.name.isNotBlank() }
@@ -295,6 +299,43 @@ class LibraryCore(
     }
 
     suspend fun isLiked(id: String): Boolean = db.songDao().getById(id)?.liked ?: false
+
+    /** Sets the default playback source for a song row (null = automatic). Returns updated rows. */
+    suspend fun setDefaultSource(songId: String, source: Source?): Int = withContext(Dispatchers.IO) {
+        db.songDao().setDefaultSource(songId, source?.name)
+        1
+    }
+
+    /** Saved lyrics-vs-audio offset (ms) for a library song, 0 when unset / not in library. */
+    suspend fun lyricsOffsetFor(songId: String): Int = withContext(Dispatchers.IO) {
+        db.songDao().getById(songId)?.lyricsOffsetMs ?: 0
+    }
+
+    /** Saves the user-picked lyrics provider for a song row (null/AUTO = automatic chain). */
+    suspend fun setLyricsSource(songId: String, provider: String?): Int = withContext(Dispatchers.IO) {
+        val stored = provider?.trim()?.uppercase()?.takeIf { it.isNotEmpty() && it != "AUTO" }
+        db.songDao().setLyricsSource(songId, stored)
+        1
+    }
+
+    /** Saves this song's lyrics-vs-audio offset (ms) onto its library row. */
+    suspend fun setLyricsOffset(songId: String, offsetMs: Int): Int = withContext(Dispatchers.IO) {
+        db.songDao().setLyricsOffsetMs(songId, offsetMs)
+        1
+    }
+
+    /** Sets the default source for every song in [ids] whose sourceIds contain [source]. */
+    suspend fun setPlaylistDefaultSource(playlistId: String, source: Source): Int = withContext(Dispatchers.IO) {
+        val songs = db.playlistDao().observeSongs(playlistId).first()
+        var ok = 0
+        for (song in songs) {
+            if (parseSourceIds(song.sourceIds).containsKey(source.name)) {
+                db.songDao().setDefaultSource(song.id, source.name)
+                ok++
+            }
+        }
+        ok
+    }
 
     /** Deletes all play-history events for a song (the song stays in the library). */
     suspend fun removeHistory(songKey: String) = withContext(Dispatchers.IO) {
